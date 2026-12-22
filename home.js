@@ -2,25 +2,21 @@
 // scope.js like an app, so leaving one stops everything it started.
 import { APPS, app } from './apps.js';
 import { drawArc, hue } from './arc.js';
-import { getJson, trySet } from './data.js';
+import { get, getJson, trySet } from './data.js';
+import { createRing } from './ring.js';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-const waiting = APPS.filter((a) => !a.ready);
-
-const slot = (a, i) => (a.ready
-  ? `<button type="button" class="los-app" id="los-${a.id}" data-app="${a.id}" style="--hue:${a.hue};grid-column:${i + 1}"><i aria-hidden="true"></i>${a.glyph}<b>${a.name}</b></button>`
-  : `<span class="los-app off" style="--hue:${a.hue};grid-column:${i + 1}" aria-hidden="true">${a.glyph}</span>`);
-
 const HOME = `<main class="los-home" aria-label="Home">
   <canvas class="los-arc" id="los-arc" aria-hidden="true"></canvas>
   <div class="los-now"><p class="los-time" id="los-time"></p><p class="los-side"><span id="los-temp"></span><span id="los-half"></span></p></div>
   <p class="los-line" id="los-line"></p>
-  <div class="los-row" id="los-row">${APPS.map(slot).join('')}${waiting.length ? `<p class="los-soon" style="grid-column:${APPS.length - waiting.length + 1} / -1" aria-label="${waiting.map((a) => a.name).join(', ')}: soon"><span>Soon</span></p>` : ''}</div>
+  <canvas class="los-ring" id="los-ring" aria-hidden="true"></canvas>
+  <button type="button" class="los-front"><i class="los-spot" aria-hidden="true"></i><span class="los-name" id="los-name"></span></button>
   <div data-sl-host hidden></div>
 </main>`;
 
-// shell: { open(id, el), log() }.  from: the app he came from, for focus.
+// shell: { open(id, spot), starts() }.  from: the app he came from, for focus.
 export function home(shell, from) {
   return {
     html: HOME,
@@ -29,7 +25,32 @@ export function home(shell, from) {
     scripts: [{ shared: 'status-line', data: { key: 'lundenos' } }, { run() {
       const win = this, doc = win.document, $ = (id) => doc.getElementById(id);
       const canvas = $('los-arc'), sl = $('status-line');
-      let drawn = '';
+      let drawn = '', shown = -1;
+      const front = doc.querySelector('.los-front'), name = $('los-name'), N = APPS.length;
+
+      // One button, always the app in front. It is renamed the moment he swipes, so
+      // a pinch in mid-turn opens the app he is turning to; the name he reads
+      // follows the picture.
+      function rename() { const a = APPS[ring.target()]; front.id = `los-${a.id}`; front.dataset.app = a.id; front.setAttribute('aria-label', a.ready ? a.name : `${a.name}, soon`); }
+      const last = [from, get('last'), 'notes'].find((id) => app(id));
+      const ring = createRing(win, $('los-ring'), APPS, {
+        start: APPS.findIndex((a) => a.id === last), reduced,
+        onMove(p) {
+          const near = Math.round(p), i = ((near % N) + N) % N, off = p - near;
+          if (i !== shown) { shown = i; name.innerHTML = APPS[i].name + (APPS[i].ready ? '' : '<small>Soon</small>'); }
+          name.style.opacity = off ? Math.max(0, 1 - Math.abs(off) * 3.2).toFixed(3) : '';
+          name.style.transform = off ? `translateX(${(-off * 25).toFixed(2)}vmin)` : '';
+        },
+      });
+      rename();
+      function turn(d) { ring.turn(d); rename(); if (reduced()) name.animate?.([{ opacity: 0 }, { opacity: 1 }], 180); }
+      function keepTimes() {                    // for the record: how smoothly it has turned
+        const s = ring.seen; if (!Object.keys(s.work).length) return;
+        const all = getJson('ring') || { gap: {}, work: {}, plain: 0 };
+        for (const k of ['gap', 'work']) for (const ms in s[k]) all[k][ms] = (all[k][ms] || 0) + s[k][ms];
+        all.plain += s.plain; s.gap = {}; s.work = {}; s.plain = 0;
+        trySet('ring', JSON.stringify(all));
+      }
 
       function hour(time) { const m = /^(\d+):(\d+) (AM|PM)$/.exec(time); return m ? (m[1] % 12) + (m[3] === 'PM' ? 12 : 0) + m[2] / 60 : 12; }
       function draw(h) {
@@ -37,8 +58,10 @@ export function home(shell, from) {
         const dpr = Math.min(window.devicePixelRatio || 1, 2), key = [h, box.width, box.height, dpr].join();
         if (key === drawn || !box.width) return;
         drawn = key;
+        const now = hue(h).map(Math.round);
         drawArc(canvas, h, box.width, box.height, u, dpr);
-        doc.querySelector('.los-home').style.setProperty('--now', hue(h).map(Math.round).join(','));
+        doc.querySelector('.los-home').style.setProperty('--now', now.join(','));
+        ring.size((u / 6) * dpr, now);
       }
       const text = (el, t) => { if (el.textContent !== t) el.textContent = t; };
       function tick() {                        // once a minute, and when the temperature changes
@@ -59,16 +82,28 @@ export function home(shell, from) {
       win.addEventListener('storage', line);
       win.addEventListener('los-data', line);
 
-      // On each button, not on the row: Chromium's navigation takes anything with a click handler for a control.
-      for (const b of doc.querySelectorAll('.los-app[data-app]')) b.addEventListener('click', () => shell.open(b.dataset.app, b));
+      front.addEventListener('click', () => {
+        const a = APPS[ring.target()];
+        if (!a.ready) { ring.nod(); return; }
+        ring.finish(); keepTimes();
+        shell.open(a.id, front.querySelector('.los-spot'));
+      });
+      win.addEventListener('keydown', (e) => {  // a swipe turns the ring; focus stays where it is
+        const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+        if (!d) return;
+        e.preventDefault(); turn(d);
+        if (doc.activeElement !== front) front.focus({ preventScroll: true });
+      });
+      doc.addEventListener('visibilitychange', () => { if (doc.hidden) keepTimes(); });   // rest says this too
       // Swiping up five times on Home shows the quiet record of starts and returns.
       let ups = 0, at = 0;
       doc.addEventListener('keydown', (e) => {
         if (e.key !== 'ArrowUp' || e.repeat) { ups = 0; return; }
         const now = performance.now(); ups = now - at < 1500 ? ups + 1 : 1; at = now;
-        if (ups === 5) { ups = 0; shell.starts(); }
+        if (ups === 5) { ups = 0; keepTimes(); shell.starts(); }
       });
-      ($(`los-${app(from) ? from : 'notes'}`) || doc.querySelector('.los-app[data-app]')).focus({ preventScroll: true });
+front.focus({ preventScroll: true });
+      shell.ring(ring);
     } }],
   };
 }
@@ -87,12 +122,20 @@ export function hello(a, done) {
 }
 
 const ago = (ms) => (ms < 6e4 ? `${Math.max(1, Math.round(ms / 1000))} s` : ms < 36e5 ? `${Math.round(ms / 6e4)} min` : ms < 864e5 ? `${(ms / 36e5).toFixed(1)} h` : `${Math.round(ms / 864e5)} days`);
+// How the ring has run on these glasses: the usual and the worst time between
+// frames, and the work in one. 17 ms is as smooth as the display goes.
+export function ringTimes() {
+  const all = getJson('ring'); if (!all) return null;
+  const at = (h) => { const e = Object.entries(h).map(([ms, n]) => [Number(ms), n]).sort((a, b) => a[0] - b[0]), sum = e.reduce((s, x) => s + x[1], 0); let c = 0; return { usual: e.find((x) => (c += x[1]) >= sum / 2)?.[0] ?? 0, worst: e.at(-1)?.[0] ?? 0, frames: sum }; };
+  return { gap: at(all.gap), work: at(all.work), plain: all.plain };
+}
+const turned = () => { const r = ringTimes(); return r ? `<li><b>Ring</b><span>${r.gap.usual} ms usual</span><em>${r.gap.worst} ms worst${r.plain ? ', no glow' : ''}</em></li><li><b>Its work</b><span>${r.work.usual} ms usual</span><em>${r.work.worst} ms worst</em></li>` : ''; };
 export function starts() {
-  const list = (getJson('log') || []).filter((e) => e.e === 'start' || e.e === 'back').slice(-6).reverse();
+  const list = (getJson('log') || []).filter((e) => e.e === 'start' || e.e === 'back').slice(-4).reverse();
   const row = (e) => `<li><b>${new Date(e.t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</b><span>${e.e === 'start' ? 'New start' : 'Stayed on'}${e.away ? `, away ${e.near ? 'about ' : ''}${ago(e.away)}` : ''}</span><em>${e.b == null ? '' : `${e.b}%`}</em></li>`;
   const use = battery(getJson('log') || []);
   const sum = (name, u) => (u.ms < 6e4 ? '' : `<li><b>${name}</b><span>${ago(u.ms)}</span><em>${u.drop}% used${u.ms >= 9e5 ? `, ${(u.drop / (u.ms / 36e5)).toFixed(0)}%/h` : ''}</em></li>`);
-  return { html: `<main class="los-starts"><h1>Starts and returns</h1><ol>${list.map(row).join('') || '<li><span>None yet</span></li>'}</ol><ol class="use">${sum('Awake', use.awake)}${sum('At rest', use.rest)}</ol></main>`, scripts: [] };
+  return { html: `<main class="los-starts"><h1>Starts and returns</h1><ol>${list.map(row).join('') || '<li><span>None yet</span></li>'}</ol><ol class="use">${sum('Awake', use.awake)}${sum('At rest', use.rest)}${turned()}</ol></main>`, scripts: [] };
 }
 // Battery used awake and at rest, over the kept record. Time away, charging, and
 // stretches that ended without a word (he left) are not counted.

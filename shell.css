@@ -23,21 +23,21 @@ html, body { margin: 0; background: #000; }
 .los-now {
   position: absolute;
   inset-inline: 0;
-  inset-block-start: calc(var(--los-u) * 27);
+  inset-block-start: calc(var(--los-u) * 16);
   display: flex;
   justify-content: center;
   align-items: center;
 }
 .los-time {
   position: relative;
-  font-size: calc(var(--los-u) * 24);
+  font-size: calc(var(--los-u) * 17);
   line-height: 1;
   font-weight: 300;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums lining-nums;
   text-shadow: 0 0 calc(var(--los-u) * 1.7) rgba(var(--now, 255,255,255), 0.3);
 }
-.los-side { display: grid; gap: calc(var(--los-u) * 0.6); margin-inline-start: calc(var(--los-u) * 2.6); font-weight: 400; line-height: 1; }
+.los-side { display: grid; gap: calc(var(--los-u) * 0.4); margin-inline-start: calc(var(--los-u) * 2); font-weight: 400; line-height: 1; }
 .los-side span:first-child { font-size: max(26px, calc(var(--los-u) * 6)); color: rgb(var(--now, 255,255,255)); }
 .los-side span:first-child:empty { display: none; }
 .los-side span:first-child.muted { opacity: 0.6; }
@@ -47,7 +47,7 @@ html, body { margin: 0; background: #000; }
 .los-line {
   position: absolute;
   inset-inline: 0;
-  inset-block-start: calc(var(--los-u) * 55);
+  inset-block-start: calc(var(--los-u) * 84.5);
   margin-inline: auto;
   inline-size: calc(var(--los-u) * 78);
   font-size: max(22px, calc(var(--los-u) * 4.4));
@@ -60,68 +60,25 @@ html, body { margin: 0; background: #000; }
   text-overflow: ellipsis;
 }
 
-/* ---------- the six apps ---------- */
-.los-row {
+/* ---------- the ring ----------
+   Drawn by ring.js on a canvas; these are the front app's button and name. */
+.los-ring { position: absolute; inset-block-start: calc(var(--los-u) * 31.667); inset-inline-start: calc(50% - var(--los-u) * 50); inline-size: calc(var(--los-u) * 100); block-size: calc(var(--los-u) * 38.333); }
+.los-front {
   position: absolute;
-  inset-inline: calc(var(--los-u) * 7);
-  inset-block-start: calc(var(--los-u) * 71);
-  display: grid;
-  grid-template-columns: repeat(6, 1fr);
-}
-.los-app {
-  position: relative;
-  grid-row: 1;
-  display: grid;
-  justify-items: center;
-  align-content: start;
-  gap: calc(var(--los-u) * 1.5);
-  block-size: calc(var(--los-u) * 18);
-  padding-block-start: calc(var(--los-u) * 2.4);
+  inset-block-start: calc(var(--los-u) * 43);
+  inset-inline-start: calc(50% - var(--los-u) * 20);
+  inline-size: calc(var(--los-u) * 40);
+  block-size: calc(var(--los-u) * 38);
   border: 0;
   background: none;
-  color: rgb(var(--hue));
+  color: rgba(255,255,255,0.6);
   font: inherit;
   outline: none;
-  transition: transform 200ms cubic-bezier(.2,.8,.2,1);
 }
-.los-app:focus { transform: translateY(calc(var(--los-u) * -0.8)); }
-.los-app svg { inline-size: calc(var(--los-u) * 9); block-size: auto; aspect-ratio: 1; overflow: visible; transition: transform 200ms cubic-bezier(.2,.8,.2,1), filter 200ms; }
-.los-app b { font-size: max(20px, calc(var(--los-u) * 3.7)); line-height: 1.1; font-weight: 500; letter-spacing: 0.02em; color: #fff; opacity: 0; white-space: nowrap; }
-/* The one in focus rises under a small arc of its own. */
-.los-app i {
-  position: absolute;
-  inset-block-start: calc(var(--los-u) * -3.4);
-  inline-size: calc(var(--los-u) * 14);
-  block-size: calc(var(--los-u) * 14);
-  border-radius: 50%;
-  border: max(2px, calc(var(--los-u) * 0.42)) solid transparent;
-  border-block-start-color: #fff;
-  filter: drop-shadow(0 0 calc(var(--los-u) * 1.1) rgb(var(--hue)));
-  opacity: 0;
-  transform: scale(0.8);
-  transition: opacity 160ms, transform 200ms cubic-bezier(.2,.8,.2,1);
-}
-.los-app:focus i { opacity: 1; transform: none; }
-.los-app:focus b { opacity: 1; }
-.los-app:focus svg { transform: scale(1.12); filter: drop-shadow(0 0 calc(var(--los-u) * 1.2) rgba(var(--hue), 0.7)); }
-/* Not here yet: a faint outline, not a control. */
-.los-app.off { color: rgba(var(--hue), 0.36); }
-.los-app.off svg { inline-size: calc(var(--los-u) * 7.6); margin-block-start: calc(var(--los-u) * 0.7); stroke-width: 2; }
-.los-soon {
-  grid-row: 1;
-  align-self: start;
-  margin-block-start: calc(var(--los-u) * 13.7);
-  display: flex;
-  align-items: center;
-  gap: calc(var(--los-u) * 2.4);
-  padding-inline: calc(var(--los-u) * 3);
-  font-size: max(18px, calc(var(--los-u) * 3.3));
-  line-height: 1.1;
-  letter-spacing: 0.04em;
-  color: rgba(255,255,255,0.66);
-}
-.los-soon::before, .los-soon::after { content: ""; flex: 1; block-size: 1px; background: linear-gradient(90deg, transparent, rgba(255,255,255,0.34)); }
-.los-soon::after { transform: scaleX(-1); }
+.los-front:focus { color: #fff; }
+.los-spot { position: absolute; inline-size: calc(var(--los-u) * 25); block-size: calc(var(--los-u) * 25); inset-inline-start: calc(var(--los-u) * 7.5); inset-block-start: calc(var(--los-u) * 0.23); }
+.los-name { position: absolute; inset-inline: calc(var(--los-u) * -10); inset-block-start: calc(var(--los-u) * 27); text-align: center; font-size: max(24px, calc(var(--los-u) * 5)); line-height: 1.1; font-weight: 500; letter-spacing: 0.02em; white-space: nowrap; will-change: transform, opacity; }
+.los-name small { display: block; margin-block-start: calc(var(--los-u) * 0.67); font-size: max(18px, calc(var(--los-u) * 3.333)); font-weight: 400; letter-spacing: 0.06em; color: rgba(255,255,255,0.7); }
 
 /* An app opens by its glyph growing into it. */
 .los-home.going { transition: opacity 160ms; opacity: 0; }
@@ -129,7 +86,7 @@ html, body { margin: 0; background: #000; }
 .los-grow svg { display: block; inline-size: 100%; block-size: 100%; }
 .los-grow svg { animation: los-thin 380ms linear both; }
 .los-grow svg * { stroke-width: inherit; }
-@keyframes los-thin { from { stroke-width: 2.4; } to { stroke-width: 0.6; } }
+@keyframes los-thin { from { stroke-width: 1.4; } to { stroke-width: 0.6; } }
 
 /* ---------- said once ---------- */
 .los-say { display: grid; place-items: center; text-align: center; }
@@ -178,3 +135,4 @@ html, body { margin: 0; background: #000; }
 .los-starts .use { margin-block-start: calc(var(--los-u) * 3); color: rgba(255,255,255,0.8); }
 .los-starts .use li { grid-template-columns: calc(var(--los-u) * 21) calc(var(--los-u) * 20) 1fr; }
 .los-starts .use em { text-align: end; }
+.los-starts .use li > * { white-space: nowrap; }

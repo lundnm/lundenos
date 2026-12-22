@@ -199,7 +199,11 @@ export function runApp(bundle, env) {
       jobs.clear(); offs.clear(); things.clear();
       for (const k in own) own[k] = [];
       quiet(() => real.speechSynthesis?.cancel());
+      // Taking a focused field off the page makes it "lose focus"; the app has already stopped and must not hear it.
+      const hush = (e) => e.stopImmediatePropagation(), late = ['blur', 'focusout', 'change'];
+      for (const t of late) real.addEventListener(t, hush, true);
       for (const el of [...doc.body.children]) if (!mine.has(el)) { parts.push(el); gone.append(el); }
+      for (const t of late) real.removeEventListener(t, hush, true);
       html.className = before.cls; html.style.cssText = before.css;
       doc.body.className = before.bodyCls; doc.body.style.cssText = before.bodyCss;
       for (const k of added) delete real[k];

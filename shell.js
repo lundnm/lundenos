@@ -9,12 +9,13 @@
 import { runApp } from './scope.js';
 import { APPS, app } from './apps.js';
 import * as data from './data.js';
-import { battery as used, hello, home, reduced, starts } from './home.js';
+import { battery as used, hello, home, reduced, ringTimes, starts } from './home.js';
 import { createRest } from './rest.js';
 
 const T0 = performance.now();
 let front = null;                              // { kind: 'home'|'app'|'hello'|'starts', id, run, app }
 let depth = 0;                                 // Back steps between here and Home
+let ring = null;                               // Home's ring, for tests
 let opening = false;                           // a glyph is growing: nothing else may start
 
 // ------------------------------------------------------------------ the quiet record
@@ -102,7 +103,7 @@ function show(kind, bundle, a = null) {
 function showHome(from) {
   depth = 0;
   data.trySet('front', '');
-  show('home', home({ open: openApp, starts: openStarts }, from));
+  show('home', home({ open: openApp, starts: openStarts, ring: (r) => { ring = r; } }, from));
 }
 function showApp(a) {
   if (a.hello && !data.get(`hello:${a.id}`)) { show('hello', hello(a, () => released(() => { if (front?.kind === 'hello') show('app', window.__losApps[a.id], a); })), a); return; }
@@ -118,16 +119,16 @@ function released(then) {
   t = setTimeout(go, 300);
 }
 
-async function openApp(id, el) {
+async function openApp(id, spot) {
   const a = app(id);
   if (!a || opening) return;
   opening = true;
   try {
     const got = bring(id);
-    grow(a, el);
+    grow(a, spot);
     await Promise.all([got, new Promise(released)]);
     if (front?.kind !== 'home') return;
-    data.trySet('front', id);
+    data.trySet('front', id); data.trySet('last', id);
     depth = 1;
     history.pushState(state(id, 1), '');
     showApp(a);
@@ -143,10 +144,10 @@ function openStarts() {
 }
 
 // The glyph grows into the app: art only, above everything, never in the way.
-function grow(a, el) {
-  const from = el.querySelector('svg').getBoundingClientRect();
+function grow(a, spot) {
+  const from = spot.getBoundingClientRect();
   document.querySelector('.los-home').classList.add('going');
-  if (reduced() || !el.animate) return;
+  if (reduced() || !spot.animate) return;
   const g = document.createElement('div');
   g.className = 'los-grow'; g.setAttribute('aria-hidden', 'true'); g.style.setProperty('--hue', a.hue);
   g.innerHTML = a.glyph;
@@ -235,6 +236,8 @@ window.lundenos = Object.freeze({
   apps: () => APPS.map(({ id, name, ready }) => ({ id, name, ready: !!ready })),
   log: () => data.getJson('log') || [],
   storage: () => ({ ...data.facts }),
+  ring: () => (front?.kind === 'home' && ring ? { at: ring.at(), to: APPS[ring.target()].id, moving: ring.moving(), made: ring.made(), bytes: ring.bytes(), now: ring.seen } : null),
+  ringTimes,
 });
 
 // ------------------------------------------------------------------ start
