@@ -1,30 +1,27 @@
 # LundenOS
 
-The start of a single home for a set of small apps on **Meta Ray-Ban Display** glasses.
-
-**This version is a check page, not the finished app.** It measures how the glasses treat an app you leave and come back to, so the real one can be built to suit.
+One home for a set of small apps on **Meta Ray-Ban Display** glasses: the day at a glance, and the apps one pinch away.
 
 **Launch URL:** https://lundnm.github.io/lundenos/
 
 ## What it does
 
-A short list walks you through a day of normal use: let the display turn off, answer a text, open the menu, close the app and open it again. After each one it says whether the page **stayed on** or **started over**, and how long you were away. It also:
+**Home** shows the day as a thin arc of light, midnight to midnight, with a bright point at the time it is now. The arc takes the colour of the hour: rose at dawn, white at midday, amber in the evening, violet at night. Under it are the time, the outside temperature, your pinned note if you have one, and a row of apps.
 
-- counts what this address has saved for its sister apps (counts only, never the contents);
-- times one small drawing, when you ask it to;
-- tries two ways to move through a list by pinching and turning your wrist. Swipes always work too.
-
-At the end there is one screen of results and a short code to copy down.
+**Notes** is inside now: pinch, speak, saved. Calculator, Translate, Drinks, Gallery and Laser are on the way, and show as faint outlines until they arrive.
 
 | Input | What it does |
 |---|---|
-| Swipe | Move between buttons, or along the list in the twist test |
-| Pinch / select | Press the focused button |
-| Pinch and turn | Move along the list, in the twist test only |
-| Back | Go back one screen, or leave from the first one |
+| Swipe | Move between things you can open |
+| Pinch / select | Open or press the one in focus |
+| Back | One step back, then Home, then out |
+
+**Left alone, it rests.** After a minute on Home, or three in Notes, the lens clears to a small dim clock. Any swipe or pinch brings back exactly what was there. It never rests while you are writing a note.
+
+If you leave and come back, it opens the app you were last in.
 
 ## Your data
 
-Everything stays on the glasses, under names starting with `lundenos:`. Nothing is sent anywhere. The page reads its sister apps' saved data only to count it, and never changes it. The wrist sensor runs only during the twist test.
+Everything you save stays on the glasses, under names starting with `lundenos:`. It starts empty: notes in the separate Quick Notes app stay there and are never read or changed. If you allow location, a rounded position goes to Open-Meteo to look up the temperature. Nothing else is sent. LundenOS keeps a short record of when it was started, returned to or at rest, and the battery level, only on the glasses: swipe up five times on Home to see it.
 
-It works offline after one online launch. Not affiliated with Meta.
+It works offline after one online launch. The typeface is Outfit, under the SIL Open Font License (`font/OFL.txt`). Not affiliated with Meta.

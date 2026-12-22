@@ -1,7 +1,7 @@
 {
   "version": 1,
   "name": "LundenOS",
-  "description": "An early check page: it measures how the glasses treat an app you leave and come back to.",
+  "description": "Your day through one app: the time, the weather, and your own apps in one place that brings you back to where you were.",
   "appearance": {
     "theme_color": "#F0A24A",
     "icon": { "src": "../icon.png", "type": "monochrome" }

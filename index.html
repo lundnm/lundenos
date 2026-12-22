@@ -3,15 +3,31 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="LundenOS, early: a check page that measures how the glasses treat an app you leave and come back to. Nothing leaves your glasses.">
+  <meta name="description" content="Your day through one app: the time, the weather, and your own apps in one place that brings you back to where you were.">
   <meta name="mrbd-web-app-capable" content="yes">
   <meta name="application-name" content="LundenOS">
   <title>LundenOS</title>
   <link rel="icon" type="image/png" href="favicon.png">
-  <link rel="stylesheet" href="style.css">
+  <link rel="preload" href="font/los.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="shell.css">
+  <link rel="modulepreload" href="scope.js">
+  <link rel="modulepreload" href="data.js">
+  <link rel="modulepreload" href="apps.js">
+  <link rel="modulepreload" href="home.js">
+  <link rel="modulepreload" href="arc.js">
+  <link rel="modulepreload" href="rest.js">
 </head>
 <body>
-  <main id="app"></main>
-  <script type="module" src="app.js"></script>
+  <script>
+    // A weak connection during an update can leave a file out. Try again, twice at most.
+    addEventListener('error', function (e) {
+      var t = e.target;
+      if (!t || t.tagName !== 'SCRIPT' || !/shell\.js|status-line\.js/.test(t.src)) return;
+      var n = 0; try { n = +sessionStorage.getItem('lundenos:retry') || 0; sessionStorage.setItem('lundenos:retry', n + 1); } catch (x) { n = 9; }
+      if (n < 2) setTimeout(function () { location.reload(); }, 2500);
+    }, true);
+  </script>
+  <script src="in/status-line.js" defer></script>
+  <script type="module" src="shell.js"></script>
 </body>
 </html>

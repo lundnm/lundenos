@@ -1,0 +1,273 @@
+// LundenOS: one page, one thing in front at a time, one Back.
+//
+// History, at most five entries: Home, then the app, then up to two steps of
+// the app's own. Every entry is made here, on the page's own history, so the
+// glasses see ordinary Back steps. An app's own state rides inside ours.
+//
+// Leaving the glasses app starts this page over, so each start opens the app he
+// was last in, with Home already one Back behind it.
+import { runApp } from './scope.js';
+import { APPS, app } from './apps.js';
+import * as data from './data.js';
+import { battery as used, hello, home, reduced, starts } from './home.js';
+import { createRest } from './rest.js';
+
+const T0 = performance.now();
+let front = null;                              // { kind: 'home'|'app'|'hello'|'starts', id, run, app }
+let depth = 0;                                 // Back steps between here and Home
+let opening = false;                           // a glyph is growing: nothing else may start
+
+// ------------------------------------------------------------------ the quiet record
+// Starts, returns and battery, kept on these glasses only (see BUILD_NOTES).
+let battery = null;
+const level = () => (battery ? Math.round(battery.level * 100) : undefined);
+function log(e, more) {
+  const list = data.getJson('log') || [];
+  list.push({ t: Date.now(), e, b: level(), c: battery?.charging || undefined, ...more });
+  data.trySet('log', JSON.stringify(list.slice(-400)));
+}
+
+// ------------------------------------------------------------------ rest (made first, so it meets every press first)
+const MINUTE = 60000;
+const busy = () => opening || !front || !!front.app?.busy?.(front.run.window);
+const rest = createRest({
+  limit: () => (front?.kind === 'home' ? 1 : front?.app?.rest || 3) * MINUTE,
+  busy,
+  pause: () => front.run.pause(),
+  resume: () => front?.run.resume(),
+  log, beat: data.seen,
+  time() {
+    const fixed = /^\d{1,2}:\d{2}$/.exec(new URLSearchParams(location.search).get('statusClock') || data.get('status-clock') || '');
+    const d = new Date(), [h, m] = fixed ? fixed[0].split(':').map(Number) : [d.getHours(), d.getMinutes()];
+    return `${h % 12 || 12}:${String(m).padStart(2, '0')}`;
+  },
+});
+
+// ------------------------------------------------------------------ what is in front
+const css = {};                                // each app's stylesheet applies only while it is in front
+const loading = {};
+function bring(id) {
+  return loading[id] ||= new Promise((ok, no) => {
+    const link = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: `./in/${id}/app.css`, media: 'not all' });
+    const js = Object.assign(document.createElement('script'), { src: `./in/${id}.js` });
+    let left = 2; const one = () => { if (!--left) ok(); };
+    link.onload = js.onload = one;
+    link.onerror = js.onerror = () => { delete loading[id]; link.remove(); js.remove(); no(new Error(id)); };
+    css[id] = link;
+    document.head.append(link, js);
+  });
+}
+
+const state = (id, d, s = null) => ({ los: 1, id, d, s });
+const ours = () => (history.state?.los ? history.state : null);
+const historyFor = (id) => ({
+  pushState(s) { depth++; history.pushState(state(id, depth, s), ''); },
+  replaceState(s) { history.replaceState(state(id, depth, s), ''); },
+  back: () => history.back(), forward: () => history.forward(), go: (n) => history.go(n),
+  get state() { return ours()?.id === id ? ours().s : null; },
+  get length() { return history.length; },
+});
+
+let noLocation = false;                        // one location question for all of LundenOS
+const geolocation = navigator.geolocation && {
+  getCurrentPosition(ok, no, o) {
+    if (noLocation) { no?.({ code: 1 }); return; }
+    navigator.geolocation.getCurrentPosition(ok, (e) => { if (e?.code === 1) noLocation = true; no?.(e); }, o);
+  },
+  watchPosition: (...a) => navigator.geolocation.watchPosition(...a),
+  clearWatch: (id) => navigator.geolocation.clearWatch(id),
+};
+
+function clear() {
+  if (!front) return;
+  try { front.app?.leave?.(front.run.window); } catch (e) { reportError(e); }
+  front.run.stop();
+  if (front.app) css[front.app.id].media = 'not all';
+  front = null;
+}
+function show(kind, bundle, a = null) {
+  clear();
+  if (kind === 'app') css[a.id].media = 'all';
+  const store = data.storageFor(kind === 'app' ? a.id : '', kind === 'app' ? a.slug : 'lundenos');
+  const run = runApp(bundle, {
+    base: new URL(kind === 'app' ? `./in/${a.id}/` : './', location.href).href,
+    storage: store.api, history: historyFor(a?.id || null), geolocation, shared: window.__losShared,
+  });
+  front = { kind, id: a?.id || (kind === 'starts' ? kind : null), run, app: kind === 'app' ? a : null, store };
+  document.documentElement.dataset.front = a ? a.id : kind;
+  try { front.app?.start?.(run.window); } catch (e) { reportError(e); }
+  rest.watch();
+}
+
+function showHome(from) {
+  depth = 0;
+  data.trySet('front', '');
+  show('home', home({ open: openApp, starts: openStarts }, from));
+}
+function showApp(a) {
+  if (a.hello && !data.get(`hello:${a.id}`)) { show('hello', hello(a, () => released(() => { if (front?.kind === 'hello') show('app', window.__losApps[a.id], a); })), a); return; }
+  show('app', window.__losApps[a.id], a);
+}
+
+// After a pinch, wait for the fingers to part (or a moment) before an app takes
+// focus, so the end of this pinch can't land on something in the app.
+function released(then) {
+  let t = 0;
+  const go = () => { removeEventListener('keyup', go, true); clearTimeout(t); then(); };
+  addEventListener('keyup', go, true);
+  t = setTimeout(go, 300);
+}
+
+async function openApp(id, el) {
+  const a = app(id);
+  if (!a || opening) return;
+  opening = true;
+  try {
+    const got = bring(id);
+    grow(a, el);
+    await Promise.all([got, new Promise(released)]);
+    if (front?.kind !== 'home') return;
+    data.trySet('front', id);
+    depth = 1;
+    history.pushState(state(id, 1), '');
+    showApp(a);
+  } catch {
+    document.querySelector('.los-home')?.classList.remove('going');
+    const l = document.getElementById('los-line'); if (l) l.textContent = `${a.name} didn't open. Try again.`;
+  } finally { opening = false; }
+}
+function openStarts() {
+  depth = 1;
+  history.pushState(state('starts', 1), '');
+  show('starts', starts());
+}
+
+// The glyph grows into the app: art only, above everything, never in the way.
+function grow(a, el) {
+  const from = el.querySelector('svg').getBoundingClientRect();
+  document.querySelector('.los-home').classList.add('going');
+  if (reduced() || !el.animate) return;
+  const g = document.createElement('div');
+  g.className = 'los-grow'; g.setAttribute('aria-hidden', 'true'); g.style.setProperty('--hue', a.hue);
+  g.innerHTML = a.glyph;
+  Object.assign(g.style, { left: `${from.left}px`, top: `${from.top}px`, width: `${from.width}px`, height: `${from.height}px` });
+  document.documentElement.append(g);
+  const w = innerWidth, h = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--los-h')) || innerHeight, [x, y, size] = a.into;
+  const dx = w * x - (from.left + from.width / 2), dy = h * y - (from.top + from.height / 2), s = (Math.min(w, h) * size) / from.width;
+  const anim = g.animate([
+    { transform: 'none', opacity: 1 },
+    { transform: `translate(${dx * 0.8}px, ${dy * 0.86}px) scale(${1 + (s - 1) * 0.72})`, opacity: 0.85, offset: 0.55 },
+    { transform: `translate(${dx}px, ${dy}px) scale(${s})`, opacity: 0 },
+  ], { duration: 380, easing: 'cubic-bezier(.3,.1,.2,1)', fill: 'forwards' });
+  anim.onfinish = anim.oncancel = () => g.remove();
+  setTimeout(() => g.remove(), 700);
+}
+
+let settle = null;                             // waiting for a step we asked for ourselves
+addEventListener('popstate', (e) => {
+  rest.wake();                                 // Back wakes it, and still goes back
+  if (settle) { settle(); return; }
+  const s = e.state?.los ? e.state : null;
+  const was = front?.id;
+  if (!s?.id) { showHome(was); return; }
+  depth = s.d;
+  if (s.id === 'starts') { show('starts', starts()); return; }
+  if (front?.id === s.id) { if (front.kind === 'app') front.run.popstate(s.s); return; }
+  const a = app(s.id);                         // forward, on a desktop browser
+  if (!a) { showHome(was); return; }
+  data.trySet('front', a.id);
+  bring(a.id).then(() => showApp(a), () => showHome());
+});
+
+// ------------------------------------------------------------------ size
+// The glasses can report a height that is far too small at first. The display is square.
+function fit() {
+  const de = document.documentElement, v = window.visualViewport;
+  const w = Math.max(innerWidth || 0, de.clientWidth || 0, v?.width || 0);
+  let h = Math.max(innerHeight || 0, de.clientHeight || 0, v?.height || 0);
+  if (!w) return;
+  if (h < w * 0.6) h = w;
+  de.style.setProperty('--los-h', `${Math.round(h)}px`);
+  de.style.setProperty('--los-u', `${(Math.min(w, h) / 100).toFixed(3)}px`);
+}
+fit();
+addEventListener('resize', fit);
+
+// ------------------------------------------------------------------ being used, being left
+let beat = 0;
+for (const type of ['keydown', 'pointerdown', 'input', 'change']) {
+  addEventListener(type, (e) => {
+    rest.used();
+    const now = Date.now(); if (now - beat > 15000) { beat = now; data.seen(); }
+    if (opening && type === 'keydown') { e.preventDefault(); e.stopImmediatePropagation(); }
+  }, true);
+}
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    hiddenAt = Date.now();
+    try { front?.app?.leave?.(front.run.window); } catch (e) { reportError(e); }
+    log('hide');
+  } else { log('back', { away: hiddenAt ? Date.now() - hiddenAt : 0 }); }
+});
+addEventListener('pagehide', () => { try { front?.app?.leave?.(front.run.window); } catch (e) { reportError(e); } data.seen(); });
+
+// Another open copy saved something: the app in front hears it under its own name.
+addEventListener('storage', (e) => {
+  if (!front) return;
+  if (e.key === null) return;
+  const key = front.store.outside(e.key);
+  if (front.kind === 'home') front.run.window.dispatchEvent(new Event('los-data'));
+  else if (key) front.run.storage({ type: 'storage', key, newValue: e.newValue, oldValue: e.oldValue, storageArea: front.store.api });
+});
+function putBack(k) {                          // the second copy answered late with something newer
+  const key = front?.store.outside(`lundenos:${k}`);
+  if (front?.kind === 'home') dispatchEvent(new Event('los-data'));
+  else if (key) front.run.storage({ type: 'storage', key, newValue: data.get(k) });
+}
+
+// ------------------------------------------------------------------ for tests and for reading things out
+window.lundenos = Object.freeze({
+  idle: rest.idle, busy, resting: rest.resting,
+  pretendIdle: rest.pretend,                   // as if he had last touched it this many ms ago; every rule still applies
+  battery: () => used(data.getJson('log') || []),
+  front: () => (front ? { kind: front.kind, id: front.id, depth, running: front.run.count() } : null),
+  apps: () => APPS.map(({ id, name, ready }) => ({ id, name, ready: !!ready })),
+  log: () => data.getJson('log') || [],
+  storage: () => ({ ...data.facts }),
+});
+
+// ------------------------------------------------------------------ start
+(async () => {
+  const kept = ours();                         // the same session reloaded: its earlier entries are still there
+  const guess = app(kept ? kept.id : data.get('front'));
+  if (guess) bring(guess.id).catch(() => {});
+  await data.load(putBack, Object.assign({}, ...APPS.map((x) => x.merge)));
+  if (kept && kept.d > 1) {                    // open at the app's first screen, one Back from Home
+    await new Promise((ok) => { settle = ok; setTimeout(ok, 500); history.go(1 - kept.d); });
+    settle = null;
+  }
+  const a = app(kept ? kept.id : data.get('front'));
+  if (!kept || !kept.id) history.replaceState(state(null, 0), '');
+  if (a) {
+    try {
+      await bring(a.id);
+      depth = 1;
+      if (kept) history.replaceState(state(a.id, 1), ''); else history.pushState(state(a.id, 1), '');
+      showApp(a);
+    } catch { if (kept) history.back(); else showHome(a.id); }
+  } else if (kept?.id) history.back();         // it was on a small screen of ours: go Home
+  else showHome();
+  const ready = Math.round(performance.now());
+
+  // Everything below waits until he can already use it.
+  const idle = window.requestIdleCallback ? (f) => requestIdleCallback(f, { timeout: 3000 }) : (f) => setTimeout(f, 300);
+  idle(async () => {
+    try { battery = await navigator.getBattery?.(); } catch { /* not on this browser */ }
+    const list = data.getJson('log') || [], last = Math.max(data.facts.seen, list.at(-1)?.t || 0);
+    log('start', { away: last ? Date.now() - last : 0, near: 1, app: front?.id || 'home', ms: ready, js: Math.round(T0), nav: performance.getEntriesByType?.('navigation')[0]?.type, put: data.facts.putBack || undefined });
+    battery?.addEventListener?.('levelchange', () => log('battery'));
+    for (const x of APPS) if (x.ready) bring(x.id).catch(() => {});
+    try { if ('serviceWorker' in navigator && isSecureContext) await (await navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })).update(); } catch { /* unavailable */ }
+  });
+})();
