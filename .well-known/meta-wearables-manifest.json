@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "name": "LundenOS",
+  "description": "An early check page: it measures how the glasses treat an app you leave and come back to.",
+  "appearance": {
+    "theme_color": "#F0A24A",
+    "icon": { "src": "../icon.png", "type": "monochrome" }
+  }
+}
