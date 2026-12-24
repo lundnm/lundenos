@@ -9,18 +9,23 @@
 import { runApp } from './scope.js';
 import { APPS, app } from './apps.js';
 import * as data from './data.js';
-import { battery as used, hello, home, reduced, ringTimes, starts } from './home.js';
+import { battery as used, chosen, hello, home, reduced, ringTimes, starts } from './home.js';
+import { filmOf, loadPiece } from './piece.js';
 import { createRest } from './rest.js';
+import { PLACES, warm } from './ring.js';
 
 const T0 = performance.now();
 let front = null;                              // { kind: 'home'|'app'|'hello'|'starts', id, run, app }
 let depth = 0;                                 // Back steps between here and Home
 let ring = null, homeOver = null, homeBusy = null;   // Home's ring; what ends its wrist sensor; is he turning it
+let calm = null;                               // Home's way to idle and dark (home.js, calm.js)
+let arriving = null, ringScale = 0;            // the piece he just picked or took away in Gallery; the display's scale
 let opening = false;                           // a glyph is growing: nothing else may start
 
 // ------------------------------------------------------------------ the quiet record
 // Starts, returns and battery, kept on these glasses only (see BUILD_NOTES).
 let battery = null;
+const low = () => !!battery && battery.level < 0.2;
 const level = () => (battery ? Math.round(battery.level * 100) : undefined);
 function log(e, more) {
   const list = data.getJson('log') || [];
@@ -36,7 +41,7 @@ const rest = createRest({
   busy,
   pause: () => front.run.pause(),
   resume: () => front?.run.resume(),
-  log, beat: data.seen,
+  log, beat: data.seen, calm: () => (front?.kind === 'home' ? calm : null),
   time() {
     const fixed = /^\d{1,2}:\d{2}$/.exec(new URLSearchParams(location.search).get('statusClock') || data.get('status-clock') || '');
     const d = new Date(), [h, m] = fixed ? fixed[0].split(':').map(Number) : [d.getHours(), d.getMinutes()];
@@ -82,7 +87,7 @@ const geolocation = navigator.geolocation && {
 function clear() {
   if (!front) return;
   try { front.app?.leave?.(front.run.window); } catch (e) { reportError(e); }
-  if (front.kind === 'home') { homeOver?.(); homeOver = homeBusy = null; }
+  if (front.kind === 'home') { homeOver?.(); calm?.leave(); homeOver = homeBusy = calm = null; }
   front.run.stop();
   if (front.app) css[front.app.id].media = 'not all';
   front = null;
@@ -97,14 +102,16 @@ function show(kind, bundle, a = null) {
   });
   front = { kind, id: a?.id || (kind === 'starts' ? kind : null), run, app: kind === 'app' ? a : null, store };
   document.documentElement.dataset.front = a ? a.id : kind;
-  try { front.app?.start?.(run.window); } catch (e) { reportError(e); }
+  try { front.app?.start?.(run.window, { pick }); } catch (e) { reportError(e); }
   rest.watch();
 }
 
 function showHome(from) {
   depth = 0;
   data.trySet('front', '');
-  show('home', home({ open: openApp, starts: openStarts, used: rest.used, ring: (r, over, busy) => { ring = r; homeOver = over; homeBusy = busy; } }, from));
+  const came = arriving; arriving = null;
+  show('home', home({ open: openApp, starts: openStarts, used: rest.used, low, calm: (c) => { calm = c; }, ring: (r, over, busy) => { ring = r; homeOver = over; homeBusy = busy; } }, from, came));
+  keepFilm();
 }
 function showApp(a) {
   if (a.hello && !data.get(`hello:${a.id}`)) { show('hello', hello(a, () => released(() => { if (front?.kind === 'hello') show('app', window.__losApps[a.id], a); })), a); return; }
@@ -120,20 +127,58 @@ function released(then) {
   t = setTimeout(go, 300);
 }
 
+// ------------------------------------------------------------------ his centrepiece, picked in Gallery
+// Pinched once: this piece stands in the ring. Pinched again: the ring is empty. Either way, straight Home.
+let picking = false;
+async function pick(id, now) {                 // now(): the frame Gallery is showing
+  if (picking || front?.id !== 'gallery') return;
+  picking = true;
+  const out = chosen() === id;
+  data.trySet('centre', out ? null : id);      // saved before anything moves
+  try {
+    const wait = new Promise((ok) => setTimeout(ok, 500)), up = new Promise(released);
+    await Promise.race([Promise.all([loadPiece(id, now() + 8), up]), wait]);
+    if (front?.id !== 'gallery') return;       // he went Back meanwhile
+    await Promise.race([loadPiece(id, now()), new Promise((ok) => setTimeout(ok, 120))]);
+    if (front?.id !== 'gallery') return;
+    arriving = { [out ? 'out' : 'put']: id, frame: now() };
+    history.back();
+  } finally { picking = false; }
+}
+// The chosen film is kept for offline, even if it was first fetched before the offline copy was running.
+function keepFilm() { const id = chosen(); if (id) navigator.serviceWorker?.ready.then((r) => r.active?.postMessage({ keep: filmOf(id) })).catch(() => {}); }
+// His piece, grown to Gallery's size, stays until Gallery shows its own.
+function holdStill(canvas) {
+  const c = document.createElement('canvas'); c.width = canvas.width; c.height = canvas.height; c.getContext('2d').drawImage(canvas, 0, 0);
+  c.className = 'los-hold'; c.setAttribute('aria-hidden', 'true'); document.documentElement.append(c);
+  const t0 = performance.now(), look = () => {
+    const root = document.querySelector('#app[data-app="pixel-gallery"]');
+    if (root && performance.now() - t0 < 2500 && !/"loadMs":\d/.test(root.dataset.timing || '"loadMs":0')) { setTimeout(look, 30); return; }
+    c.animate([{ opacity: 1 }, { opacity: 0 }], 180).onfinish = () => c.remove(); setTimeout(() => c.remove(), 400);
+  };
+  setTimeout(look, 60);
+}
+
 async function openApp(id, spot, fingersUp = false) {
   const a = app(id);
   if (!a || opening) return;
   opening = true;
   try {
     const got = bring(id);
-    grow(a, spot);
-    await Promise.all([got, fingersUp || new Promise(released)]);
+    if (ring) ringScale = ring.scale();
+    const grown = id === 'gallery' ? calm?.grow() : null;
+    if (!grown) grow(a, spot);
+    await Promise.all([got, grown, fingersUp || new Promise(released)]);
     if (front?.kind !== 'home') return;
+    if (grown) holdStill(calm.still());
     data.trySet('front', id); data.trySet('last', id);
     depth = 1;
     history.pushState(state(id, 1), '');
     showApp(a);
+    // The ring may stand another way when he comes back: get its pictures ready while he looks around.
+    if (id === 'gallery') front.run.window.setTimeout(() => warm(APPS, ringScale, chosen() ? PLACES.alone : PLACES.piece), 1500);
   } catch {
+    calm?.back();
     document.querySelector('.los-home')?.classList.remove('going');
     const l = document.getElementById('los-line'); if (l) l.textContent = `${a.name} didn't open. Try again.`;
   } finally { opening = false; }
@@ -238,6 +283,7 @@ window.lundenos = Object.freeze({
   log: () => data.getJson('log') || [],
   storage: () => ({ ...data.facts }),
   ring: () => (front?.kind === 'home' && ring ? { at: ring.at(), to: APPS[ring.target()].id, moving: ring.moving(), made: ring.made(), bytes: ring.bytes(), now: ring.seen } : null),
+  calm: () => ({ stage: rest.stage(), centre: chosen(), ...(front?.kind === 'home' ? calm?.state() : null) }),
   ringTimes, wrist: () => data.getJson('wrist'), wristNow: () => (front?.kind === 'home' ? homeBusy?.wrist() : null),
 });
 

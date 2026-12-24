@@ -75,7 +75,7 @@ html, body { margin: 0; background: #000; }
 
 /* ---------- the ring ----------
    Drawn by ring.js on a canvas; these are the front app's button and name. */
-.los-ring { position: absolute; inset-block-start: calc(var(--los-u) * 31.667); inset-inline-start: calc(50% - var(--los-u) * 50); inline-size: calc(var(--los-u) * 100); block-size: calc(var(--los-u) * 38.333); }
+.los-ring { position: absolute; inset-block-start: 0; inset-inline-start: calc(50% - var(--los-u) * 50); inline-size: calc(var(--los-u) * 100); block-size: calc(var(--los-u) * 100); pointer-events: none; }
 .los-front {
   position: absolute;
   inset-block-start: calc(var(--los-u) * 43);
@@ -92,6 +92,20 @@ html, body { margin: 0; background: #000; }
 .los-spot { position: absolute; inline-size: calc(var(--los-u) * 25); block-size: calc(var(--los-u) * 25); inset-inline-start: calc(var(--los-u) * 7.5); inset-block-start: calc(var(--los-u) * 0.23); }
 .los-name { position: absolute; inset-inline: calc(var(--los-u) * -10); inset-block-start: calc(var(--los-u) * 27); text-align: center; font-size: max(24px, calc(var(--los-u) * 5)); line-height: 1.1; font-weight: 500; letter-spacing: 0.02em; white-space: nowrap; will-change: transform, opacity; }
 .los-name small { display: block; margin-block-start: calc(var(--los-u) * 0.67); font-size: max(18px, calc(var(--los-u) * 3.333)); font-weight: 400; letter-spacing: 0.06em; color: rgba(255,255,255,0.7); }
+
+/* With a piece in the middle: the ring stands lower and the clock is a little smaller, to make room. */
+.with .los-now { inset-block-start: calc(var(--los-u) * 12.5); }
+.with .los-time { font-size: calc(var(--los-u) * 13.333); }
+.with .los-side { margin-inline-start: calc(var(--los-u) * 2); }
+.with .los-side span:first-child { font-size: max(24px, calc(var(--los-u) * 4.8)); }
+.with .los-date { inset-block-start: calc(var(--los-u) * 25.5); }
+.with .los-front { inset-block-start: calc(var(--los-u) * 58); block-size: calc(var(--los-u) * 31); }
+.with .los-name { inset-block-start: calc(var(--los-u) * 25.1); }
+.with .los-name small { display: inline; margin-inline-start: 0.6em; }   /* beside the name: his pinned line is right under it */
+.with .los-line { inset-block-start: calc(var(--los-u) * 91); }
+.los-home.here { animation: none; }          /* he comes from Gallery: it is already there */
+/* His piece, grown to Gallery's size, until Gallery shows its own. */
+.los-hold { position: fixed; z-index: 9; inset-block-start: 0; inset-inline-start: calc(50% - var(--los-u) * 50); inline-size: calc(var(--los-u) * 100); block-size: calc(var(--los-u) * 100); pointer-events: none; }
 
 /* An app opens by its glyph growing into it. */
 .los-home.going { transition: opacity 160ms; opacity: 0; }
@@ -133,6 +147,9 @@ html, body { margin: 0; background: #000; }
   transition: opacity 1600ms ease-in-out;
 }
 .los-rest.on { opacity: 1; }
+/* On Home the clock has shrunk into this place itself: the cover goes on in the same look, at once. */
+.los-rest.now { transition: none; }
+.los-rest.now p { letter-spacing: -0.02em; }
 .los-rest.off { transition: opacity 140ms ease-out; }
 .los-rest p {
   margin: 0;

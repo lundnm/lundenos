@@ -3,7 +3,9 @@
 import { APPS, app } from './apps.js';
 import { drawArc, hue } from './arc.js';
 import { get, getJson, trySet } from './data.js';
-import { createRing } from './ring.js';
+import { createCalm } from './calm.js';
+import { ALONE, createPiece, loadPiece, PIECES, readyPiece } from './piece.js';
+import { createRing, PLACES } from './ring.js';
 import { Grip, NOBAND_MS, Wrist } from './twist.js';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -13,15 +15,21 @@ const HOME = `<main class="los-home" aria-label="Home">
   <div class="los-now"><p class="los-time" id="los-time"></p><p class="los-side"><span id="los-temp"></span><span id="los-half"></span></p></div>
   <p class="los-date" id="los-date"></p>
   <p class="los-line" id="los-line"></p>
-  <canvas class="los-ring" id="los-ring" aria-hidden="true"></canvas>
+  <canvas class="los-ring" id="los-far" aria-hidden="true"></canvas><canvas class="los-ring" id="los-piece" aria-hidden="true"></canvas><canvas class="los-ring" id="los-ring" aria-hidden="true"></canvas>
   <button type="button" class="los-front"><i class="los-spot" aria-hidden="true"></i><span class="los-name" id="los-name"></span></button>
   <div data-sl-host hidden></div>
 </main>`;
 
-// shell: { open(id, spot, released), starts(), used(), ring(ring, stop, busy) }.  from: the app he came from, for focus.
-export function home(shell, from) {
+// His centrepiece, or null. A name we don't know is nobody: the ring is simply empty.
+export const chosen = () => { const id = get('centre'); return PIECES.includes(id) ? id : null; };
+const forIdle = () => chosen() || [get('gallery:last')].find((id) => PIECES.includes(id)) || PIECES[0];
+
+// shell: { open(id, spot, released), starts(), used(), ring(ring, stop, busy), calm(it), low() }.
+// from: the app he came from, for focus.  arrive: { put } or { out }, a piece he just picked or took away in Gallery.
+export function home(shell, from, arrive = null) {
+  const mine0 = chosen();
   return {
-    html: HOME,
+    html: HOME.replace('class="los-home"', `class="los-home${mine0 ? ' with' : ''}${arrive ? ' here' : ''}"`),
     // The shared status line runs here too, out of sight: Home's large time and
     // temperature are that line, drawn bigger (one clock, one weather reading).
     scripts: [{ shared: 'status-line', data: { key: 'lundenos' } }, { run() {
@@ -35,8 +43,8 @@ export function home(shell, from) {
       // follows the picture.
       function rename() { const a = APPS[ring.target()]; front.id = `los-${a.id}`; front.dataset.app = a.id; front.setAttribute('aria-label', a.ready ? a.name : `${a.name}, soon`); }
       const last = [from, get('last'), 'notes'].find((id) => app(id));
-      const ring = createRing(win, $('los-ring'), APPS, {
-        start: APPS.findIndex((a) => a.id === last), reduced,
+      const ring = createRing(win, { far: $('los-far'), near: $('los-ring') }, APPS, {
+        at: mine0 ? PLACES.piece : PLACES.alone, start: APPS.findIndex((a) => a.id === last), reduced,
         onMove(p) {
           const near = Math.round(p), i = ((near % N) + N) % N, off = p - near;
           if (i !== shown) { shown = i; name.innerHTML = APPS[i].name + (APPS[i].ready ? '' : '<small>Soon</small>'); }
@@ -44,7 +52,12 @@ export function home(shell, from) {
           name.style.transform = off ? `translateX(${(-off * 25).toFixed(2)}vmin)` : '';
         },
       });
-      rename();
+      rename(); ring.aside(ALONE.includes(mine0));
+      // ---- the piece in the middle, and how Home goes quiet
+      let calm = null;
+      const piece = createPiece(win, $('los-piece'), { ring, foot: () => (mine0 ? PLACES.piece : PLACES.alone).cy + 46, still: () => reduced() || shell.low(), moves: () => !!calm?.moving() });
+      calm = createCalm(win, { home: doc.querySelector('.los-home'), time: $('los-time'), temp: $('los-temp'), half: $('los-half'), date: $('los-date'), front, line: $('los-line'), arc: canvas }, { ring, piece, reduced });
+      calm.chosen(!!mine0);
       const slide = () => { if (reduced()) name.animate?.([{ opacity: 0 }, { opacity: 1 }], 180); };
       function turn(d) { ring.turn(d); rename(); if (reduced()) name.animate?.([{ opacity: 0 }, { opacity: 1 }], 180); }
       function keepTimes() {                    // for the record: how smoothly it has turned
@@ -65,16 +78,18 @@ export function home(shell, from) {
         const now = hue(h).map(Math.round);
         drawArc(canvas, h, box.width, box.height, u, dpr);
         doc.querySelector('.los-home').style.setProperty('--now', now.join(','));
-        ring.size((u / 6) * dpr, now);
+        ring.size((u / 6) * dpr, now); piece.size((u / 6) * dpr);
       }
       const text = (el, t) => { if (el.textContent !== t) el.textContent = t; };
       // "Thu, Dec 24". Looked at whenever the time is, so it has no timer of its own.
       const today = () => { const f = /^(\d{4})-(\d\d)-(\d\d)$/.exec(new URLSearchParams(location.search).get('statusDate') || get('status-date') || ''); return (f ? new Date(+f[1], f[2] - 1, +f[3]) : new Date()).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }); };
       function tick() {                        // once a minute, and when the temperature changes
         const s = win.statusLine.state(), [t, half] = s.time.split(' ');
+        const was = $('los-time').textContent + $('los-temp').textContent;
         text($('los-time'), t); text($('los-half'), half); text($('los-temp'), s.temp);
         $('los-temp').className = s.state;
         text($('los-date'), today());
+        if (was !== t + s.temp) calm.measure();
         draw(hour(s.time));
       }
       function line() {
@@ -85,7 +100,7 @@ export function home(shell, from) {
       }
       tick(); line();
       new win.MutationObserver(tick).observe(sl, { childList: true, characterData: true, subtree: true, attributes: true });
-      win.addEventListener('resize', tick);
+      win.addEventListener('resize', () => { tick(); calm.measure(); });
       win.addEventListener('storage', line);
       win.addEventListener('los-data', line);
 
@@ -96,6 +111,15 @@ export function home(shell, from) {
         shell.open(a.id, front.querySelector('.los-spot'), released);
         return true;
       }
+
+      // He just came from a pick in Gallery. A second pinch on its heels was meant for Gallery, not for
+      // the app in front here: a pinch that begins now opens nothing. Swipes and turns count as always.
+      const deafTill = arrive ? performance.now() + 700 : 0;
+      let began = 0, ended = 0, stray = false;
+      const early = (now) => now < deafTill || (began && began < deafTill && (!ended || now - ended < 300));
+      const down = (e) => { if (e.type === 'keydown' && (e.key !== 'Enter' || e.repeat)) return; began = performance.now(); ended = 0; };
+      const up = (e) => { if (e.type !== 'keyup' || e.key === 'Enter') ended = performance.now(); };
+      if (arrive) for (const [t, f] of [['keydown', down], ['pointerdown', down], ['keyup', up], ['pointerup', up]]) win.addEventListener(t, f, true);
 
       // ---- pinch and twist. The sensor runs while Home is awake and in front, and only then.
       const mine = { ...(getJson('wrist') || {}) }; mine.n ||= {};
@@ -110,13 +134,13 @@ export function home(shell, from) {
         grip() { from0 = ring.goal(); shell.used(); },
         turn(n) { shell.used(); if (ring.lead(from0 + n)) { rename(); slide(); } },
         letGo() { ring.settle(); rename(); },
-        tap() { asked = false; opened = choose(true); },
+        tap() { asked = false; if (stray) return; opened = choose(true); },
         count(k, v) { mine.n[k] = k === 'most' ? Math.max(mine.n[k] || 0, v) : (mine.n[k] || 0) + 1; },
       });
       function keepWrist() { if (wrist.hz) mine.hz = wrist.hz; if (mine.state) trySet('wrist', JSON.stringify(mine)); }
       // Pinched in the page's first moment, and no sensor ever showed itself: open, as without a band.
       let noBand = 0;
-      const ifNoBand = (now) => { clearTimeout(noBand); if (!wrist.marked) noBand = setTimeout(() => { if (!wrist.marked && asked) { asked = false; const long = grip.p && performance.now() - grip.p.t0 > 300; grip.drop(); ring.press(false); choose(long); } }, Math.max(0, NOBAND_MS - now)); };
+      const ifNoBand = (now) => { clearTimeout(noBand); if (!wrist.marked) noBand = setTimeout(() => { if (!wrist.marked && asked) { asked = false; const long = grip.p && performance.now() - grip.p.t0 > 300; grip.drop(); ring.press(false); if (!stray) choose(long); } }, Math.max(0, NOBAND_MS - now)); };
       let asked = false;                        // a pinch still waiting for that answer
       function rest() {                         // leaving Home, hidden, or the lens at rest
         if (wrist.watched()) mine.clean = (mine.clean || 0) + 1;
@@ -124,11 +148,12 @@ export function home(shell, from) {
       }
       win.addEventListener('keydown', (e) => {
         if (e.key !== 'Enter') return;
-        if (e.repeat) { if (grip.p) e.preventDefault(); return; }
-        if (!grip.p && !wrist.able()) return;   // no band, or not allowed: a pinch opens at once, as before
+        if (e.repeat) { e.preventDefault(); return; }
+        if (!grip.p) stray = early(performance.now());
+        if (!grip.p && !wrist.able()) { if (stray) e.preventDefault(); return; }   // no band, or not allowed: a pinch opens at once, as before
         e.preventDefault();
         const now = performance.now();
-        grip.down(now, !!wrist.count && now - wrist.at < 250, wrist.hz); ring.press(true);
+        grip.down(now, !!wrist.count && now - wrist.at < 250, wrist.hz); if (!stray) ring.press(true);
         asked = !wrist.marked; ifNoBand(now);
       });
       win.addEventListener('keyup', (e) => {
@@ -136,7 +161,7 @@ export function home(shell, from) {
         e.preventDefault(); over = performance.now(); ring.press(false); grip.up(over);
       });
       // A pinch that arrives as a bare click opens at once; one that belongs to the pinch above doesn't count twice.
-      front.addEventListener('click', () => { if (!grip.p && performance.now() - over > 300) choose(); });
+      front.addEventListener('click', () => { const now = performance.now(); if (!grip.p && now - over > 300 && !early(now)) choose(); });
       win.addEventListener('blur', (e) => { if (e.target === window) { grip.cancel(); ring.press(false); } });
 
       win.addEventListener('keydown', (e) => {  // a swipe turns the ring; focus stays where it is
@@ -148,7 +173,11 @@ export function home(shell, from) {
         turn(d);
         if (doc.activeElement !== front) front.focus({ preventScroll: true });
       });
-      doc.addEventListener('visibilitychange', () => { if (doc.hidden) rest(); else { tick(); wrist.start(); } });   // rest says this too
+      doc.addEventListener('visibilitychange', () => {   // rest says this too
+        if (!doc.hidden) { tick(); wrist.start(); piece.play(); return; }
+        rest(); piece.pause();
+        if (document.hidden) calm.reset();      // really hidden: he comes back to Home as he uses it
+      });
       // Swiping up five times on Home shows the quiet record of starts and returns.
       let ups = 0, at = 0;
       doc.addEventListener('keydown', (e) => {
@@ -156,6 +185,30 @@ export function home(shell, from) {
         const now = performance.now(); ups = now - at < 1500 ? ups + 1 : 1; at = now;
         if (ups === 5) { ups = 0; keepTimes(); shell.starts(); }
       });
+      // ---- for rest.js: may the art play, and the ways between the three states
+      const dark = () => shell.low();           // battery low: straight to the clock
+      shell.calm({
+        async ready() {
+          if (dark()) return false;
+          const y = piece.on ? true : await Promise.race([loadPiece(forIdle()), new Promise((ok) => win.setTimeout(ok, 3000))]);
+          if (y && y !== true && !piece.on) piece.use(y);
+          return !!y && !dark();
+        },
+        idle() { rest(); calm.idle(); piece.play(); },
+        dark(then) { if (calm.state === 'active') rest(); calm.dark(() => { piece.pause(); then(); }); },
+        wake() { calm.wake(); wrist.start(); piece.play(); if (!mine0 && piece.on) win.setTimeout(() => { if (calm.state === 'active') { piece.pause(); piece.use(null); calm.measure(); } }, 400); },
+        // Opening Gallery on the piece that stands here: it grows into Gallery's own.
+        grow: () => (mine0 && piece.on && get('gallery:last') === mine0 && !reduced() ? calm.open() : null),
+        back: () => { calm.back(); piece.play(); },
+        still: () => piece.canvas, leave: () => piece.leave(), state: () => ({ state: calm.state, at: calm.at(), piece: piece.id, frame: piece.frame(), playing: piece.playing, moving: calm.moving(), scale: ring.scale() }),
+      });
+      if (arrive) {
+        const y = readyPiece(arrive.put || arrive.out);
+        if (y) piece.use(y, arrive.frame);
+        calm.arrive(!!arrive.out); if (!doc.hidden) piece.play();
+      }
+      if (mine0 && !piece.on) loadPiece(mine0).then((y) => { if (!y) ring.aside(false); if (!y || piece.on || !win.document.getElementById('los-piece')) return; piece.use(y); if (calm.state === 'active' && !calm.moving()) calm.appear(); if (!doc.hidden) piece.play(); });
+
       front.focus({ preventScroll: true });
       shell.ring(ring, rest, Object.assign(() => grip.active(performance.now()), { wrist: () => wrist.state }));
       if (!doc.hidden) wrist.start();

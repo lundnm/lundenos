@@ -1,5 +1,6 @@
 // The ring: the apps stand on a level circle at eye height, seen from just
-// above. True perspective on one 2D canvas, no WebGL.
+// above. True perspective on two 2D canvases, no WebGL: what is behind the middle
+// and what is in front of it, so his centrepiece can stand between them.
 //
 // Turning is cheap because nothing is drawn from scratch then. Each icon is
 // drawn once at a set of angles, in quiet moments, and a frame only lays those
@@ -9,12 +10,15 @@
 // Units: the ring's radius is 1. Sizes are for a 600 px display, scaled by `k`.
 const NS = 'http://www.w3.org/2000/svg', TAU = Math.PI * 2, RAD = Math.PI / 180;
 const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
-const EYE = { tilt: 10, D: 2.4, f: 500, size: 0.385, cy: 273, band: 0.9 };
-const ct = Math.cos(EYE.tilt * RAD), st = Math.sin(EYE.tilt * RAD);
-const TOP = 190, WIDE = 600, HIGH = 230;                    // the part of the display it uses
+const EYE = { tilt: 0, D: 2.4, f: 500, size: 0.385, cy: 273, band: 0.9 };
+// Where the ring stands: alone, and with a piece inside (tipped a little more, and lower, so the piece shows).
+export const PLACES = { alone: { tilt: 10, cy: 273 }, piece: { tilt: 14, cy: 340 } };
+let ct = 1, st = 0;
+function aim(at) { EYE.cy = at.cy; if (EYE.tilt !== at.tilt) { EYE.tilt = at.tilt; ct = Math.cos(at.tilt * RAD); st = Math.sin(at.tilt * RAD); } }
+const WIDE = 600, ABOVE = 83, HIGH = 230;                   // the part of the display it uses, from ABOVE its centre
 const GLOW = 16;                                           // room round each picture for its glow
 
-function project(x, y, z) { const y2 = y * ct - z * st, z2 = z * ct + y * st, k = EYE.f / (EYE.D - z2); return [WIDE / 2 + x * k, EYE.cy - TOP - y2 * k, k]; }
+function project(x, y, z) { const y2 = y * ct - z * st, z2 = z * ct + y * st, k = EYE.f / (EYE.D - z2); return [WIDE / 2 + x * k, EYE.cy - y2 * k, k]; }
 const css = (c, a) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${clamp(a).toFixed(3)})`;
 const mix = (a, b, k) => a.map((c, i) => c + (b[i] - c) * k);
 const frontness = (c) => Math.exp(-((1 - c) ** 2) * 22);
@@ -123,24 +127,50 @@ const LOOK = Array.from({ length: 720 }, (_, i) => {         // every half degre
   const far = (a) => { const d = Math.abs(a - i / 2); return Math.min(d, 360 - d); };
   return ANGLES.map((a, j) => [far(a), j]).sort((p, q) => p[0] - q[0]).slice(0, 12).map((p) => p[1]);
 });
-const kept = { scale: 0, icons: new Map() };                // made once per page, not once per visit to Home
+const kept = new Map();                                     // scale and tilt -> icons: made once per page, not once per visit to Home
+function iconsFor(apps, scale, tilt) {
+  const key = `${scale}/${tilt}`;
+  if (!kept.has(key)) kept.set(key, new Map());
+  const set = kept.get(key);
+  return apps.map((a) => {
+    const k = a.id + !!a.ready;
+    if (!set.has(k)) set.set(k, { ready: !!a.ready, hue: a.hue.split(',').map(Number), parts: shape(a.glyph), pics: [] });
+    return set.get(k);
+  });
+}
+// In Gallery, where the ring may be about to change its tilt: make its pictures in quiet moments.
+let warming = 0;
+export function warm(apps, scale, at) {
+  warming++; const mine = warming;
+  if (!scale || !globalThis.requestIdleCallback) return;
+  const icons = iconsFor(apps, scale, at.tilt);
+  const some = (t) => {
+    if (mine !== warming) return;
+    aim(at);
+    for (let j = 0; j < ANGLES.length; j++) for (const it of icons) {
+      if (it.pics[j]) continue;
+      it.pics[j] = picture(it, pose(ANGLES[j] * RAD), scale);
+      if (t.timeRemaining() < 5) { requestIdleCallback(some); return; }
+    }
+  };
+  requestIdleCallback(some);
+}
+export const cool = () => { warming++; };
+// The band's points and strengths, for when the ring opens and each frame draws it anew.
+const SEG = 120, BAND = Array.from({ length: SEG + 1 }, (_, i) => [Math.sin((i / SEG) * TAU) * EYE.band, Math.cos((i / SEG) * TAU) * EYE.band]);
+const SHADES = 9;
 
-export function createRing(win, canvas, apps, o) {           // o: { start, scale, tint, reduced(), onMove(p), onStill() }
-  const ctx = canvas.getContext('2d'), n = apps.length, STEP = TAU / n;
-  let scale = 0, tint = null, band = null, bandPlain = null, icons = [];
+export function createRing(win, { far, near }, apps, o) {    // o: { start, at (PLACES), reduced(), onMove(p), onStill() }
+  const F = far.getContext('2d'), ctx = near.getContext('2d'), n = apps.length, STEP = TAU / n;
+  let scale = 0, tint = null, band = null, bandPlain = null, halo = null, bandAt = 0, icons = [];
+  let aside = 0;                                             // 1: the app straight behind the middle isn't drawn
+  let open = 0, wide = false, shades = [];                   // how far the ring has opened outward, 0 to 1
   let p = o.start || 0, v = 0, target = p, raf = 0, last = 0, nodAt = 0, nod = 0, making = 0;
   let long = 0, plain = false, strikes = 0;
   let led = false, lead = 0, dip = 0, dipTo = 0;               // following his wrist; the front icon pressed in a little
   const seen = { gap: {}, work: {}, plain: 0 };              // how many frames took how many ms
 
-  function setIcons() {
-    if (kept.scale !== scale) { kept.scale = scale; kept.icons.clear(); }
-    icons = apps.map((a) => {
-      const key = a.id + !!a.ready;
-      if (!kept.icons.has(key)) kept.icons.set(key, { ready: !!a.ready, hue: a.hue.split(',').map(Number), parts: shape(a.glyph), pics: [] });
-      return kept.icons.get(key);
-    });
-  }
+  function setIcons() { cool(); icons = iconsFor(apps, scale, o.at.tilt); }
   const make = (it, j) => (it.pics[j] ||= picture(it, pose(ANGLES[j] * RAD), scale));
 
   // The rest of the angles, a few at a time, whenever the page has nothing to do.
@@ -149,29 +179,41 @@ export function createRing(win, canvas, apps, o) {           // o: { start, scal
     if (making) return;
     making = quiet((t) => {
       making = 0;
-      if (!raf) for (let j = 0; j < ANGLES.length; j++) for (const it of icons) {
+      aim(o.at);
+      if (!raf && !open) for (let j = 0; j < ANGLES.length; j++) for (const it of icons) {
         if (it.pics[j]) continue;
         make(it, j);
         if (t.timeRemaining() < 4) { prepare(); return; }
       }
       if (icons.some((it) => { for (let j = 0; j < ANGLES.length; j++) if (!it.pics[j]) return true; return false; })) prepare();
+      else for (const k of kept.keys()) if (k !== `${scale}/${o.at.tilt}`) kept.delete(k);   // the other tilt's
     });
   }
 
   function makeBand() {
-    const W = Math.ceil((WIDE * scale) / 16) * 16, H = Math.ceil((HIGH * scale) / 16) * 16, draw = page(W, H), x = draw.getContext('2d'), SEG = 120, r = EYE.band;
-    x.setTransform(scale, 0, 0, scale, 0, 0); x.globalCompositeOperation = 'lighter';
+    const W = Math.ceil((WIDE * scale) / 16) * 16, H = Math.ceil((HIGH * scale) / 16) * 16, draw = page(W, H), x = draw.getContext('2d');
+    bandAt = Math.round((EYE.cy - ABOVE) * scale);
+    x.setTransform(scale, 0, 0, scale, 0, -bandAt); x.globalCompositeOperation = 'lighter';
+    const shade = (near) => css(mix(tint, [255, 255, 255], 0.45 * near ** 4), 0.9 * (0.13 + 0.87 * near ** 2.2));
     for (let j = 0; j < SEG; j++) {
-      const i = (j + SEG / 2) % SEG, a = (i / SEG) * TAU, b = ((i + 1) / SEG) * TAU, near = (Math.cos((a + b) / 2) + 1) / 2;
-      const A = project(r * Math.sin(a), 0, r * Math.cos(a)), B = project(r * Math.sin(b), 0, r * Math.cos(b));
+      const i = (j + SEG / 2) % SEG, a = BAND[i], b = BAND[i + 1], near = (Math.cos(((i + 0.5) / SEG) * TAU) + 1) / 2;
+      const A = project(a[0], 0, a[1]), B = project(b[0], 0, b[1]);
       x.beginPath(); x.moveTo(A[0], A[1]); x.lineTo(B[0], B[1]);
-      x.strokeStyle = css(mix(tint, [255, 255, 255], 0.45 * near ** 4), 0.9 * (0.13 + 0.87 * near ** 2.2)); x.lineWidth = Math.max(1, A[2] * 0.0062); x.stroke();
+      x.strokeStyle = shade(near); x.lineWidth = Math.max(1, A[2] * 0.0062); x.stroke();
     }
+    shades = Array.from({ length: SHADES }, (_, i) => shade((i + 0.5) / SHADES));
     const full = page(W, H), z = full.getContext('2d'); z.drawImage(draw, 0, 0); glow(draw, W, H, z);
+    halo = page(W, H); glow(draw, W, H, halo.getContext('2d'));
     band = full; bandPlain = draw;
   }
+  // The far half goes behind the middle, the near half in front.
+  function layBand(img) {
+    const cut = Math.round(EYE.cy * scale) - bandAt;
+    F.drawImage(img, 0, 0, img.width, cut, 0, bandAt, img.width, cut);
+    ctx.drawImage(img, 0, cut, img.width, img.height - cut, 0, bandAt + cut, img.width, img.height - cut);
+  }
 
-  function lay(it, th, lean, spare, press = 1) {
+  function lay(ctx, it, th, lean, spare, press = 1, to = null) {
     // The picture whose turn matches best, moved and sized to exactly where the icon is.
     const c = Math.cos(th); let a = th;
     if (lean) { const q = Math.asin(clamp(Math.sin(th) - lean / 0.72, -1, 1)); a = c >= 0 ? q : Math.PI - q; }
@@ -179,6 +221,9 @@ export function createRing(win, canvas, apps, o) {           // o: { start, scal
     let j = near[0];
     if (!it.pics[j]) { if (spare.n > 0) { spare.n--; make(it, j); } else { j = near.find((x) => it.pics[x]) ?? j; make(it, j); } }
     const g = it.pics[j], o2 = pose(th, lean), m = span(o2), at = project(o2.s, 0, o2.c), sx = m.wide / g.wide * press, sy = m.high / g.high * press;
+    if (to) {                                                // on its way out: the same picture, carried along and sized
+      const q = to[2] / at[2]; ctx.drawImage(g.img, to[0] * scale + g.x * sx * q, to[1] * scale + g.y * sy * q, g.w * sx * q, g.h * sy * q); return;
+    }
     let x = at[0] * scale + g.x * sx, y = at[1] * scale + g.y * sy;
     if (Math.abs(sx - 1) < 1e-6 && Math.abs(sy - 1) < 1e-6) { ctx.drawImage(g.img, Math.round(x), Math.round(y)); return; }
     const e = plain ? Math.floor(GLOW * 0.8 * scale) : 0;
@@ -186,19 +231,61 @@ export function createRing(win, canvas, apps, o) {           // o: { start, scal
   }
 
   const order = apps.map((_, i) => ({ i, th: 0, c: 0 }));
+  const shows = (d) => { if (!aside || d.c > -0.7) return 1; const k = clamp((-0.7 - d.c) / 0.25); return 1 - k * k * (3 - 2 * k); };
+  function clear() {
+    if (wide) { for (const x of [F, ctx]) x.clearRect(0, 0, near.width, near.height); wide = open > 0; return; }
+    const y = Math.floor((EYE.cy - ABOVE) * scale) - 1, h = Math.ceil((HIGH + 50) * scale) + 2;      // tipped further, the front icon reaches lower than the band
+    for (const x of [F, ctx]) x.clearRect(0, y, near.width, h);
+  }
   function draw() {
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    for (const d of order) { d.th = (d.i - p) * STEP; d.c = Math.cos(d.th); }
+    aim(o.at);
+    if (open) wide = true;
+    clear();
+    for (const d of order) { d.th = (d.i - p) * STEP + 0.55 * open; d.c = Math.cos(d.th); }
     order.sort((a, b) => a.c - b.c);
-    const lean = clamp(v * 0.012, -0.2, 0.2), spare = { n: raf || v ? 2 : 9 };
-    let over = false;
-    for (const d of order) {                                 // behind the band, the band, in front of it
-      if (!over && d.c > 0) { ctx.drawImage(plain ? bandPlain : band, 0, 0); over = true; }
-      const it = icons[d.i];
-      if (nod && d.c > 0.99) { const o2 = pose(d.th, 0, nod), g = picture(it, o2, scale), at = project(o2.s, 0, o2.c); ctx.drawImage(g.img, Math.round(at[0] * scale + g.x), Math.round(at[1] * scale + g.y)); }
-      else lay(it, d.th, lean, spare, dip && d.c > 0.5 ? 1 - 0.05 * dip * frontness(d.c) : 1);
+    const lean = clamp(v * 0.012, -0.2, 0.2), spare = { n: raf || v || open ? 2 : 9 };
+    if (open) { drawOpen(lean, spare); o.onMove?.(p); return; }
+    layBand(plain ? bandPlain : band);
+    for (const d of order) {
+      const it = icons[d.i], x = d.c > 0 ? ctx : F;
+      x.globalAlpha = shows(d);
+      if (nod && d.c > 0.99) { const o2 = pose(d.th, 0, nod), g = picture(it, o2, scale), at = project(o2.s, 0, o2.c); x.drawImage(g.img, Math.round(at[0] * scale + g.x), Math.round(at[1] * scale + g.y)); }
+      else lay(x, it, d.th, lean, spare, dip && d.c > 0.5 ? 1 - 0.05 * dip * frontness(d.c) : 1);
     }
+    F.globalAlpha = 1;
     o.onMove?.(p);
+  }
+  // Going quiet, the ring tips up and widens past the edges, turning a little as it goes.
+  function drawOpen(lean, spare) {
+    const k = clamp((open - 0.114) / 0.646), a = 1 - k * k * (3 - 2 * k);
+    if (a <= 0.004) return;
+    const tilt = (o.at.tilt + 44 * open) * RAD, R = 1 + 1.5 * open, f = EYE.f * (1 + 0.5 * open), D = EYE.D + 0.7 * open, c = Math.cos(tilt), s = Math.sin(tilt);
+    const at = (x, z) => { const m = f / (D - R * z * c); return [WIDE / 2 + R * x * m, EYE.cy + R * z * s * m, m]; };
+    const air = clamp(open / 0.025);
+    if (air < 1) { F.globalAlpha = ctx.globalAlpha = a * (1 - air); layBand(halo); }
+    // the band: a few strokes, one for each strength
+    const pts = BAND.map((q) => at(q[0], q[1]));
+    F.setTransform(scale, 0, 0, scale, 0, 0); ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    for (let i = 0; i < SHADES; i++) {
+      const x = i < SHADES / 2 ? F : ctx; let on = false, m = 0, wideAt = 0;
+      x.beginPath();
+      for (let j = 0; j < SEG; j++) {
+        const near = (Math.cos(((j + 0.5) / SEG) * TAU) + 1) / 2;
+        if (Math.min(SHADES - 1, (near * SHADES) | 0) !== i) { on = false; continue; }
+        if (!on) x.moveTo(pts[j][0], pts[j][1]); on = true; x.lineTo(pts[j + 1][0], pts[j + 1][1]); wideAt += pts[j][2]; m++;
+      }
+      x.strokeStyle = shades[i]; x.globalAlpha = a; x.lineWidth = Math.max(1, (wideAt / m) * 0.0062); x.stroke();
+      if (!plain && i > 2) { x.globalAlpha = a * air * 0.12; x.lineWidth = 7; x.stroke(); }
+    }
+    F.setTransform(1, 0, 0, 1, 0, 0); ctx.setTransform(1, 0, 0, 1, 0, 0);
+    F.globalAlpha = ctx.globalAlpha = a;
+    for (const d of order) {
+      const o2 = pose(d.th, lean), q = at(o2.s, o2.c), r = 0.32 * q[2];
+      if (q[0] < -r || q[0] > WIDE + r || q[1] < -r || q[1] > WIDE + r) continue;      // already past the edge
+      (d.c > 0 ? ctx : F).globalAlpha = a * shows(d);
+      lay(d.c > 0 ? ctx : F, icons[d.i], d.th, lean, spare, 1, q);
+    }
+    F.globalAlpha = ctx.globalAlpha = 1;
   }
 
   // ---- weight: a spring solved exactly, so a slow frame changes its smoothness, never where it goes or how long it takes
@@ -231,12 +318,13 @@ export function createRing(win, canvas, apps, o) {           // o: { start, scal
     if (!more) { prepare(); o.onStill?.(); }
   }
   const go = () => { if (!raf) { last = 0; plain = strikes > 1; raf = win.requestAnimationFrame(frame); } };
+  const fade = () => { for (const c of [far, near]) c.animate?.([{ opacity: 0 }, { opacity: 1 }], 180); };
   const mod = (x) => ((x % n) + n) % n;
   return {
     size(s, color) {                                         // also when the hour's colour changes
-      const key = String(color);
+      const key = String(color); aim(o.at);
       if (s === scale && key === tint?.join()) return;
-      if (s !== scale) { scale = s; canvas.width = Math.round(WIDE * s); canvas.height = Math.round(HIGH * s); setIcons(); }
+      if (s !== scale) { scale = s; for (const c of [far, near]) c.width = c.height = Math.round(WIDE * s); setIcons(); }
       tint = color; makeBand();
       if (!raf) draw();
       prepare();
@@ -246,14 +334,14 @@ export function createRing(win, canvas, apps, o) {           // o: { start, scal
       led = false; target += d;
       if (!o.reduced()) { go(); return; }
       p = target; v = 0; draw();
-      canvas.animate?.([{ opacity: 0 }, { opacity: 1 }], 180);
+      fade();
     },
     // Follow the wrist: anywhere, between apps too. It is drawn towards each app a
     // little, so a still hand rests on one. settle() lets it find the nearest.
     lead(at) {
       const pull = at - 0.5 * Math.sin(TAU * at) / TAU, was = target;
       if (Math.abs(at - target) > 0.56) target = Math.round(at);
-      if (o.reduced()) { if (target !== was) { p = target; draw(); canvas.animate?.([{ opacity: 0 }, { opacity: 1 }], 180); } return target !== was; }
+      if (o.reduced()) { if (target !== was) { p = target; draw(); fade(); } return target !== was; }
       led = true;
       if (Math.abs(pull - lead) > 0.002 || p !== lead) { lead = pull; go(); }
       return target !== was;
@@ -261,9 +349,13 @@ export function createRing(win, canvas, apps, o) {           // o: { start, scal
     settle() { if (led) { target = Math.round(lead); led = false; go(); } },
     press(on) { if (!o.reduced()) { dipTo = on ? 1 : 0; if (dip !== dipTo) go(); } },
     goal: () => target,
+    // How far it has opened outward (0: closed, as he uses it). Drawn at once, or by the turn that is already running.
+    open(x) { if (x === open) return; open = x; wide = true; if (!raf) { draw(); if (!x) prepare(); } },
+    late: () => long > 0,
+    aside(x) { if (+x !== aside) { aside = +x; if (!raf && scale) draw(); } },
     finish() { win.cancelAnimationFrame(raf); raf = 0; nodAt = nod = 0; plain = led = false; if (p !== target || v || dip) { p = target; v = dip = dipTo = 0; draw(); } },
     nod() { if (!o.reduced()) { nodAt = 1; go(); } },
-    target: () => mod(target), at: () => p, moving: () => !!raf, seen,
+    target: () => mod(target), at: () => p, moving: () => !!raf, seen, scale: () => scale,
     made: () => icons.reduce((s, it) => s + it.pics.filter(Boolean).length, 0) + '/' + icons.length * ANGLES.length,
     bytes: () => icons.reduce((s, it) => s + it.pics.reduce((q, g) => q + (g ? g.w * g.h * 4 : 0), 0), 0),
   };

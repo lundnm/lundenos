@@ -13,7 +13,7 @@
 
 export const NAMES = ['window', 'self', 'globalThis', 'document', 'navigator', 'localStorage', 'history',
   'addEventListener', 'removeEventListener', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval',
-  'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback', 'cancelIdleCallback', 'matchMedia', 'visualViewport', 'fetch',
+  'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback', 'cancelIdleCallback', 'matchMedia', 'visualViewport', 'fetch', 'createImageBitmap',
   'ResizeObserver', 'IntersectionObserver', 'MutationObserver', 'Worker', 'Audio', 'AudioContext', 'webkitAudioContext'];
 
 const real = window;
@@ -108,6 +108,13 @@ export function runApp(bundle, env) {
     requestIdleCallback: real.requestIdleCallback && ((fn, o) => job('idle', fn, o)), cancelIdleCallback: real.requestIdleCallback && drop,
     // Inline styles and address-relative requests resolve against the app's own folder.
     fetch: (url, o) => real.fetch(typeof url === 'string' ? new URL(url, env.base).href : url, o),
+    // Decoded pictures hold a lot of memory: any the app still has are let go when he leaves.
+    createImageBitmap: real.createImageBitmap && ((...a) => real.createImageBitmap(...a).then((b) => {
+      if (dead) { b.close(); return b; }
+      const x = { stop: () => b.close() }, close = b.close.bind(b); things.add(x);
+      b.close = () => { things.delete(x); close(); };
+      return b;
+    })),
     matchMedia(q) { const m = real.matchMedia(q); return standIn(m, listen(m, [])); },
     ResizeObserver: wrap(real.ResizeObserver, (o) => o.disconnect()),
     IntersectionObserver: wrap(real.IntersectionObserver, (o) => o.disconnect()),

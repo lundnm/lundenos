@@ -72,7 +72,20 @@ export const APPS = [
   { id: 'calc', slug: 'calculator', name: 'Calculator', hue: '255,206,92', glyph: svg('<rect x="10" y="5" width="28" height="38" rx="6"/><path d="M16.5 14h15"/><path d="M17 24.5h.01M24 24.5h.01M31 24.5h.01M17 34h.01M24 34h.01M31 34h.01" stroke-width="4"/>') },
   { id: 'translate', slug: 'live-translate', name: 'Translate', hue: '255,138,92', glyph: svg('<path d="M6 27c9 0 18-6 24-18" stroke-width="4"/><path d="M13 40c10 0 19-6 25-16" stroke-width="4"/><path d="M38.5 11v0" stroke-width="5"/>') },
   { id: 'drinks', slug: 'drink-counter', name: 'Drinks', hue: '255,178,62', glyph: svg('<path d="M12 6l3.4 33a3.4 3.4 0 0 0 3.4 3h10.4a3.4 3.4 0 0 0 3.4-3L36 6"/><path d="M13.6 19c3.5-2.6 7-2.6 10.4 0s7 2.6 10.4 0"/>') },
-  { id: 'gallery', slug: 'pixel-gallery', name: 'Gallery', hue: '196,130,255', glyph: svg('<rect x="5" y="9" width="38" height="30" rx="4"/><path d="M11 33l9.5-11 7 7.5 4-4L37 32"/><circle cx="32.5" cy="17.5" r="2.6"/>') },
+  { id: 'gallery', slug: 'pixel-gallery', name: 'Gallery', hue: '196,130,255', ready: true, rest: 10, into: [0.5, 0.5, 0.8],
+    // The one thing LundenOS adds: a pinch puts the piece showing in the ring, or takes it out, and goes Home.
+    start(win, { pick }) {
+      const root = win.document.querySelector('#app'), stage = win.document.getElementById('pg-stage'), t0 = performance.now(); let last = -1e4;
+      const go = () => {
+        const now = performance.now(); if (now - last < 700) return; last = now;
+        if (now - t0 < 600 || root.dataset.move) return;   // just opened, or pieces are changing
+        stage.animate?.([{ transform: 'none' }, { transform: 'scale(0.965)' }], { duration: 90, fill: 'forwards' });
+        pick(root.dataset.piece, () => win.pixelGalleryMotion.state().frame);
+      };
+      win.document.addEventListener('keydown', (e) => { if (e.key !== 'Enter') return; e.preventDefault(); if (!e.repeat) go(); });
+      stage.addEventListener('click', go);         // a pinch can arrive as a bare click
+    },
+    glyph: svg('<rect x="5" y="9" width="38" height="30" rx="4"/><path d="M11 33l9.5-11 7 7.5 4-4L37 32"/><circle cx="32.5" cy="17.5" r="2.6"/>') },
   { id: 'laser', slug: 'laser-shooter', name: 'Laser', hue: '255,92,98', glyph: svg('<circle cx="24" cy="24" r="12.5"/><path d="M24 5v11M24 32v11M5 24h11M32 24h11"/><circle cx="24" cy="24" r="1.6" fill="currentColor" stroke="none"/>') },
 ];
 export const app = (id) => APPS.find((a) => a.id === id && a.ready);

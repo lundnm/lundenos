@@ -5,16 +5,21 @@
 // still under black, which on this display is nothing at all. The first swipe,
 // pinch or Back brings it back untouched; that swipe or pinch does nothing else.
 //
+// On Home it goes quiet in two steps (calm.js): a minute of his gallery art, then
+// the clock. The clock is Home's own, shrunk and dimmed; the cover goes on once it
+// has arrived, in the same place, so nothing is left running under it.
+//
 // Watching costs one sleeping timer. At rest there is one clock tick a minute.
+const ART = 60000;                             // how long the art plays
 const LATE = 30000;                            // a timer this late means the page itself was stopped: he has just come back
 
-// o: { limit() ms, busy(), pause(), resume(), log(kind, more), time(), beat(), art? }
-// Slice 2: `art(host)` starts his last gallery piece and returns a stop function;
-// it plays on Home for up to two minutes before the clock (see rest()).
+// o: { limit() ms, busy(), pause(), resume(), log(kind, more), time(), beat(), calm() }
+// calm(): Home's { ready(), idle(), dark(then), wake() } while Home is in front, else null
 export function createRest(o) {
   const html = document.documentElement;
   let last = Date.now();                       // the last sign of him
   let since = 0;                               // resting since, or 0
+  let calm = null, asking = false, stage = 0; // Home on its way to rest; is its art ready?; the timer that ends the art
   let el = null, watching = 0, due = 0, ticking = 0;
   let eaten = null;                            // the press that woke it, until it ends
 
@@ -28,21 +33,35 @@ export function createRest(o) {
     if (Date.now() - due > LATE) used();
     if (idle() < o.limit()) watch();
     else if (o.busy()) wait(15000);            // a note under way, a run, a conversation: look again later
+    else if (o.calm()) quiet(o.calm());
     else rest();
   }
 
-  function rest() {
-    since = Date.now();
+  // Home: idle, then dark.
+  async function quiet(c) {
+    if (asking) return;
+    asking = true; const art = await c.ready(); asking = false;
+    if (since || document.hidden || o.calm() !== c) return;
+    if (idle() < o.limit() || o.busy()) { watch(); return; }        // he did something meanwhile
+    since = Date.now(); calm = c;
+    const left = o.limit() + ART - idle();
+    const dark = () => { stage = 0; o.log('rest'); c.dark(() => { if (calm === c) cover(true); }); };
+    if (!art || left <= 0) { dark(); return; }
+    o.log('idle'); c.idle();
+    const at = Date.now() + left;
+    stage = setTimeout(() => { if (Date.now() - at > LATE) wake(); else dark(); }, left);
+  }
+  function rest() { since = Date.now(); cover(false); o.log('rest'); }
+  function cover(now) {                        // now: Home's clock is already there
     o.pause();
     html.classList.add('los-resting');
     el = document.createElement('div');
-    el.className = 'los-rest'; el.id = 'los-rest';
+    el.className = now ? 'los-rest now' : 'los-rest'; el.id = 'los-rest';
     el.innerHTML = '<p id="los-rest-time"></p>';
     html.append(el);
-    // (Slice 2, on Home: play o.art here, and call tick() when it ends.)
     tick();
-    void el.offsetWidth; el.classList.add('on');
-    o.log('rest');
+    if (!now) void el.offsetWidth;
+    el.classList.add('on');
   }
   function tick(planned) {
     clearTimeout(ticking);
@@ -55,14 +74,14 @@ export function createRest(o) {
 
   function wake() {
     if (!since) { used(); return false; }
-    const ms = Date.now() - since, gone = el;
-    since = 0; el = null;
-    clearTimeout(ticking);
+    const ms = Date.now() - since, gone = el, c = calm;
+    since = 0; el = calm = null;
+    clearTimeout(ticking); clearTimeout(stage);
     used();
     html.classList.remove('los-resting');
-    o.resume();
-    gone.classList.remove('on'); gone.classList.add('off');
-    setTimeout(() => gone.remove(), 180);
+    if (gone) o.resume();
+    if (c) { gone?.remove(); c.wake(); }
+    else { gone.classList.remove('on'); gone.classList.add('off'); setTimeout(() => gone.remove(), 180); }
     watch();
     o.log('wake', { rest: ms });
     return true;
@@ -96,10 +115,10 @@ export function createRest(o) {
 
   // ---- coming back counts as being here: he sees his screen, not the clock
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { clearTimeout(ticking); clearTimeout(watching); } else { wake(); watch(); }
+    if (document.hidden) { clearTimeout(ticking); clearTimeout(watching); clearTimeout(stage); } else { wake(); watch(); }
   });
   addEventListener('pageshow', () => { wake(); });
   for (const type of ['blur', 'focus']) addEventListener(type, (e) => { if (e.target === window) wake(); });
 
-  return { idle, used, watch, wake, resting: () => (since ? Date.now() - since : 0), check, pretend(ms) { last = Date.now() - ms; due = Date.now(); check(); } };
+  return { idle, used, watch, wake, resting: () => (since ? Date.now() - since : 0), stage: () => (!since ? 'active' : el ? 'dark' : calm.state().state), check, pretend(ms) { last = Date.now() - ms; due = Date.now(); check(); } };
 }
