@@ -82,8 +82,10 @@ export function createRest(o) {
       if (!eaten) return;
       if (down) {
         // Still the same press if it repeats, or comes again at once without having ended.
-        const same = e.repeat || (type === 'keydown' && e.key === eaten.key && !eaten.up && now - eaten.at < 120);
-        if (same) eat(e); else eaten = null;   // a new press: his, and it counts
+        // On his glasses a held pinch can end and come back in a blink, mostly while the wrist turns.
+        const blink = eaten.up && eaten.up - eaten.at > 250 && now - eaten.up < 150;
+        const same = e.repeat || (type === 'keydown' && e.key === eaten.key && (blink || (!eaten.up && now - eaten.at < 120)));
+        if (same) { if (blink) eaten.up = 0; eat(e); } else eaten = null;   // a new press: his, and it counts
         return;
       }
       if (eaten.up && now - eaten.up > 80) { eaten = null; return; }

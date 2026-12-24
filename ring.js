@@ -130,6 +130,7 @@ export function createRing(win, canvas, apps, o) {           // o: { start, scal
   let scale = 0, tint = null, band = null, bandPlain = null, icons = [];
   let p = o.start || 0, v = 0, target = p, raf = 0, last = 0, nodAt = 0, nod = 0, making = 0;
   let long = 0, plain = false, strikes = 0;
+  let led = false, lead = 0, dip = 0, dipTo = 0;               // following his wrist; the front icon pressed in a little
   const seen = { gap: {}, work: {}, plain: 0 };              // how many frames took how many ms
 
   function setIcons() {
@@ -170,14 +171,14 @@ export function createRing(win, canvas, apps, o) {           // o: { start, scal
     band = full; bandPlain = draw;
   }
 
-  function lay(it, th, lean, spare) {
+  function lay(it, th, lean, spare, press = 1) {
     // The picture whose turn matches best, moved and sized to exactly where the icon is.
     const c = Math.cos(th); let a = th;
     if (lean) { const q = Math.asin(clamp(Math.sin(th) - lean / 0.72, -1, 1)); a = c >= 0 ? q : Math.PI - q; }
     const near = LOOK[(Math.round((((a / RAD) % 360) + 360) % 360 * 2)) % 720];
     let j = near[0];
     if (!it.pics[j]) { if (spare.n > 0) { spare.n--; make(it, j); } else { j = near.find((x) => it.pics[x]) ?? j; make(it, j); } }
-    const g = it.pics[j], o2 = pose(th, lean), m = span(o2), at = project(o2.s, 0, o2.c), sx = m.wide / g.wide, sy = m.high / g.high;
+    const g = it.pics[j], o2 = pose(th, lean), m = span(o2), at = project(o2.s, 0, o2.c), sx = m.wide / g.wide * press, sy = m.high / g.high * press;
     let x = at[0] * scale + g.x * sx, y = at[1] * scale + g.y * sy;
     if (Math.abs(sx - 1) < 1e-6 && Math.abs(sy - 1) < 1e-6) { ctx.drawImage(g.img, Math.round(x), Math.round(y)); return; }
     const e = plain ? Math.floor(GLOW * 0.8 * scale) : 0;
@@ -195,7 +196,7 @@ export function createRing(win, canvas, apps, o) {           // o: { start, scal
       if (!over && d.c > 0) { ctx.drawImage(plain ? bandPlain : band, 0, 0); over = true; }
       const it = icons[d.i];
       if (nod && d.c > 0.99) { const o2 = pose(d.th, 0, nod), g = picture(it, o2, scale), at = project(o2.s, 0, o2.c); ctx.drawImage(g.img, Math.round(at[0] * scale + g.x), Math.round(at[1] * scale + g.y)); }
-      else lay(it, d.th, lean, spare);
+      else lay(it, d.th, lean, spare, dip && d.c > 0.5 ? 1 - 0.05 * dip * frontness(d.c) : 1);
     }
     o.onMove?.(p);
   }
@@ -204,7 +205,11 @@ export function createRing(win, canvas, apps, o) {           // o: { start, scal
   const w0 = 26, zeta = 0.87, wd = w0 * Math.sqrt(1 - zeta * zeta), NOD = 0.28;
   function advance(dt) {
     let more = false;
-    if (p !== target || v) {
+    if (dip !== dipTo) { dip += (dipTo - dip) * (1 - Math.exp(-dt / 0.045)); if (Math.abs(dip - dipTo) < 0.02) dip = dipTo; else more = true; }
+    if (led) {                                               // close behind his wrist
+      const was = p; p += (lead - p) * (1 - Math.exp(-dt / 0.028));
+      if (Math.abs(lead - p) < 0.0008) { p = lead; v = 0; } else { v += (clamp((p - was) / dt, -8, 8) - v) * 0.4; more = true; }
+    } else if (p !== target || v) {
       const x = p - target, B = (v + zeta * w0 * x) / wd, e = Math.exp(-zeta * w0 * dt), c = Math.cos(wd * dt), s = Math.sin(wd * dt), y = e * (x * c + B * s);
       v = -zeta * w0 * y + e * wd * (B * c - x * s); p = target + y; more = true;
       if (Math.abs(y) < 0.0015 && Math.abs(v) < 0.05) { p = target; v = 0; more = false; }
@@ -238,15 +243,25 @@ export function createRing(win, canvas, apps, o) {           // o: { start, scal
     },
     // `d` apps along. Every call counts, whatever is still moving.
     turn(d) {
-      target += d;
+      led = false; target += d;
       if (!o.reduced()) { go(); return; }
       p = target; v = 0; draw();
       canvas.animate?.([{ opacity: 0 }, { opacity: 1 }], 180);
     },
-    // Hold it anywhere, between apps too (for turning by the wrist, later); settle() lets it find the nearest.
-    hold(at) { win.cancelAnimationFrame(raf); raf = 0; p = at; v = 0; target = Math.round(at); draw(); },
-    settle() { if (p !== target) go(); },
-    finish() { win.cancelAnimationFrame(raf); raf = 0; nodAt = nod = 0; plain = false; if (p !== target || v) { p = target; v = 0; draw(); } },
+    // Follow the wrist: anywhere, between apps too. It is drawn towards each app a
+    // little, so a still hand rests on one. settle() lets it find the nearest.
+    lead(at) {
+      const pull = at - 0.5 * Math.sin(TAU * at) / TAU, was = target;
+      if (Math.abs(at - target) > 0.56) target = Math.round(at);
+      if (o.reduced()) { if (target !== was) { p = target; draw(); canvas.animate?.([{ opacity: 0 }, { opacity: 1 }], 180); } return target !== was; }
+      led = true;
+      if (Math.abs(pull - lead) > 0.002 || p !== lead) { lead = pull; go(); }
+      return target !== was;
+    },
+    settle() { if (led) { target = Math.round(lead); led = false; go(); } },
+    press(on) { if (!o.reduced()) { dipTo = on ? 1 : 0; if (dip !== dipTo) go(); } },
+    goal: () => target,
+    finish() { win.cancelAnimationFrame(raf); raf = 0; nodAt = nod = 0; plain = led = false; if (p !== target || v || dip) { p = target; v = dip = dipTo = 0; draw(); } },
     nod() { if (!o.reduced()) { nodAt = 1; go(); } },
     target: () => mod(target), at: () => p, moving: () => !!raf, seen,
     made: () => icons.reduce((s, it) => s + it.pics.filter(Boolean).length, 0) + '/' + icons.length * ANGLES.length,

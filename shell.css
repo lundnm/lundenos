@@ -23,7 +23,7 @@ html, body { margin: 0; background: #000; }
 .los-now {
   position: absolute;
   inset-inline: 0;
-  inset-block-start: calc(var(--los-u) * 16);
+  inset-block-start: calc(var(--los-u) * 14.6);
   display: flex;
   justify-content: center;
   align-items: center;
@@ -42,6 +42,19 @@ html, body { margin: 0; background: #000; }
 .los-side span:first-child:empty { display: none; }
 .los-side span:first-child.muted { opacity: 0.6; }
 .los-side span:last-child { font-size: max(18px, calc(var(--los-u) * 3.4)); letter-spacing: 0.08em; color: rgba(255,255,255,0.72); }
+
+/* the date, quieter than everything above it */
+.los-date {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-start: calc(var(--los-u) * 31.2);
+  text-align: center;
+  font-size: max(18px, calc(var(--los-u) * 3.5));
+  line-height: 1.1;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  color: rgba(255,255,255,0.66);
+}
 
 /* one line that matters */
 .los-line {
@@ -136,3 +149,4 @@ html, body { margin: 0; background: #000; }
 .los-starts .use li { grid-template-columns: calc(var(--los-u) * 21) calc(var(--los-u) * 20) 1fr; }
 .los-starts .use em { text-align: end; }
 .los-starts .use li > * { white-space: nowrap; }
+.los-starts .use .wrist { grid-template-columns: calc(var(--los-u) * 21) 1fr; }

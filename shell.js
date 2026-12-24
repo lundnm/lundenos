@@ -15,7 +15,7 @@ import { createRest } from './rest.js';
 const T0 = performance.now();
 let front = null;                              // { kind: 'home'|'app'|'hello'|'starts', id, run, app }
 let depth = 0;                                 // Back steps between here and Home
-let ring = null;                               // Home's ring, for tests
+let ring = null, homeOver = null, homeBusy = null;   // Home's ring; what ends its wrist sensor; is he turning it
 let opening = false;                           // a glyph is growing: nothing else may start
 
 // ------------------------------------------------------------------ the quiet record
@@ -30,7 +30,7 @@ function log(e, more) {
 
 // ------------------------------------------------------------------ rest (made first, so it meets every press first)
 const MINUTE = 60000;
-const busy = () => opening || !front || !!front.app?.busy?.(front.run.window);
+const busy = () => opening || (front?.kind === 'home' && homeBusy?.()) || !front || !!front.app?.busy?.(front.run.window);
 const rest = createRest({
   limit: () => (front?.kind === 'home' ? 1 : front?.app?.rest || 3) * MINUTE,
   busy,
@@ -82,6 +82,7 @@ const geolocation = navigator.geolocation && {
 function clear() {
   if (!front) return;
   try { front.app?.leave?.(front.run.window); } catch (e) { reportError(e); }
+  if (front.kind === 'home') { homeOver?.(); homeOver = homeBusy = null; }
   front.run.stop();
   if (front.app) css[front.app.id].media = 'not all';
   front = null;
@@ -103,7 +104,7 @@ function show(kind, bundle, a = null) {
 function showHome(from) {
   depth = 0;
   data.trySet('front', '');
-  show('home', home({ open: openApp, starts: openStarts, ring: (r) => { ring = r; } }, from));
+  show('home', home({ open: openApp, starts: openStarts, used: rest.used, ring: (r, over, busy) => { ring = r; homeOver = over; homeBusy = busy; } }, from));
 }
 function showApp(a) {
   if (a.hello && !data.get(`hello:${a.id}`)) { show('hello', hello(a, () => released(() => { if (front?.kind === 'hello') show('app', window.__losApps[a.id], a); })), a); return; }
@@ -119,14 +120,14 @@ function released(then) {
   t = setTimeout(go, 300);
 }
 
-async function openApp(id, spot) {
+async function openApp(id, spot, fingersUp = false) {
   const a = app(id);
   if (!a || opening) return;
   opening = true;
   try {
     const got = bring(id);
     grow(a, spot);
-    await Promise.all([got, new Promise(released)]);
+    await Promise.all([got, fingersUp || new Promise(released)]);
     if (front?.kind !== 'home') return;
     data.trySet('front', id); data.trySet('last', id);
     depth = 1;
@@ -237,7 +238,7 @@ window.lundenos = Object.freeze({
   log: () => data.getJson('log') || [],
   storage: () => ({ ...data.facts }),
   ring: () => (front?.kind === 'home' && ring ? { at: ring.at(), to: APPS[ring.target()].id, moving: ring.moving(), made: ring.made(), bytes: ring.bytes(), now: ring.seen } : null),
-  ringTimes,
+  ringTimes, wrist: () => data.getJson('wrist'), wristNow: () => (front?.kind === 'home' ? homeBusy?.wrist() : null),
 });
 
 // ------------------------------------------------------------------ start

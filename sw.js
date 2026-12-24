@@ -3,8 +3,8 @@
 // the next start. Only this folder, and only caches named "lundenos-", are ever
 // touched: the separate apps at this address have their own.
 // The next three lines are written by tools/build.mjs.
-/* BUILD */ const VERSION = '5f1d7b38fb';
-const FILES = ["./","./shell.css","./shell.js","./scope.js","./data.js","./rest.js","./home.js","./ring.js","./apps.js","./arc.js","./font/los.woff2","./favicon.png","./in/status-line.js","./in/notes.js","./in/notes/app.css"];
+/* BUILD */ const VERSION = '93e34a1737';
+const FILES = ["./","./shell.css","./shell.js","./scope.js","./data.js","./rest.js","./home.js","./ring.js","./twist.js","./apps.js","./arc.js","./font/los.woff2","./favicon.png","./in/status-line.js","./in/notes.js","./in/notes/app.css"];
 const ART = ["./in/notes/art/drop.webp","./in/notes/art/orb-0.webp","./in/notes/art/orb-1.webp","./in/notes/art/orb-2.webp","./in/notes/art/orb-3.webp","./in/notes/art/orb-4.webp","./in/notes/art/orb-5.webp","./in/notes/art/orb-6.webp","./in/notes/art/orb-7.webp"]; /* END */
 
 const PREFIX = 'lundenos-';
