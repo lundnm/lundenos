@@ -119,7 +119,13 @@ export async function load(whenPutBack, joiners) {
 // "example-quick-notes:notes" is kept as "lundenos:notes:notes". The time and
 // weather names are the same for every app, so there is one reading.
 const SHARED = ['status-weather', 'status-demo', 'status-clock'];
-export function storageFor(id, slug) {
+// o.keep: names whose value must not be lost even when the browser refuses it: the second copy
+// takes it, and the app still hears the refusal, so it says so.  o.answer: { name: () => text } to
+// tell the app something without saving anything.  o.join: { name: join } for an app that keeps
+// its own copy in memory: a save is joined to whatever another copy saved since this one last
+// read or wrote that name, so an old copy can't overwrite it.
+export function storageFor(id, slug, o = {}) {
+  const held = new Map();                      // what this app has in memory, as far as we can tell: last read or written
   const inside = (key) => {
     const k = String(key);
     if (!k.startsWith(`${slug}:`)) return id ? `${id}:~${k}` : k;
@@ -138,8 +144,16 @@ export function storageFor(id, slug) {
   return {
     outside,
     api: {
-      getItem: (k) => get(inside(k)),
-      setItem: (k, v) => put(inside(k), String(v)),
+      getItem: (k) => { const own = o.answer?.[String(k).slice(slug.length + 1)]; if (own) return own(); const n = inside(k), v = get(n); if (o.join?.[n]) held.set(n, v); return v; },
+      setItem(k, v) {
+        const n = inside(k), join = o.join?.[n]; let text = String(v);
+        if (join) {
+          const now = get(n), was = held.get(n) ?? null;
+          held.set(n, text);                   // not the joined text: the app doesn't have the rest in memory yet
+          if (now !== null && now !== was) text = join(was, now, text) ?? text;
+        }
+        try { put(n, text); } catch (e) { if (o.keep?.includes(n)) hold(n, text); throw e; }
+      },
       removeItem: (k) => { if (get(inside(k)) !== null) put(inside(k), null); },
       key: (i) => names()[i] ?? null,
       get length() { return names().length; },

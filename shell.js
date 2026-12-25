@@ -20,6 +20,8 @@ let depth = 0;                                 // Back steps between here and Ho
 let ring = null, homeOver = null, homeBusy = null;   // Home's ring; what ends its wrist sensor; is he turning it
 let calm = null;                               // Home's way to idle and dark (home.js, calm.js)
 let arriving = null, ringScale = 0;            // the piece he just picked or took away in Gallery; the display's scale
+const parked = new Map();                      // apps he left in the middle of something (a Laser run), paused
+let shown = 0, pressIn = -1;                   // which showing the press that is down began in (a number: it must not keep an old app in memory)
 let opening = false;                           // a glyph is growing: nothing else may start
 
 // ------------------------------------------------------------------ the quiet record
@@ -56,9 +58,10 @@ function bring(id) {
   return loading[id] ||= new Promise((ok, no) => {
     const link = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: `./in/${id}/app.css`, media: 'not all' });
     const js = Object.assign(document.createElement('script'), { src: `./in/${id}.js` });
-    let left = 2; const one = () => { if (!--left) ok(); };
+    const failed = () => { delete loading[id]; link.remove(); js.remove(); no(new Error(id)); };
+    let left = 2; const one = () => { if (!--left) window.__losApps?.[id] ? ok() : failed(); };   // it arrived, but is it whole?
     link.onload = js.onload = one;
-    link.onerror = js.onerror = () => { delete loading[id]; link.remove(); js.remove(); no(new Error(id)); };
+    link.onerror = js.onerror = failed;
     css[id] = link;
     document.head.append(link, js);
   });
@@ -88,21 +91,40 @@ function clear() {
   if (!front) return;
   try { front.app?.leave?.(front.run.window); } catch (e) { reportError(e); }
   if (front.kind === 'home') { homeOver?.(); calm?.leave(); homeOver = homeBusy = calm = null; }
-  front.run.stop();
-  if (front.app) css[front.app.id].media = 'not all';
+  const a = front.app;
+  if (a?.stay) front.run.pause();              // it pauses itself, as when its page is hidden
+  if (a?.stay?.(front.run.window)) { front.run.park(); parked.set(a.id, front); } else front.run.stop();
+  if (a) css[a.id].media = 'not all';
   front = null;
 }
-function show(kind, bundle, a = null) {
-  clear();
+// The opening of Drinks or Laser: once a day, from 4 am to 4 am, and never on a return.
+function plays(a, fresh) {
+  if (!a.opening || !fresh) return false;
+  const d = new Date(Date.now() - 4 * 3600e3), day = [d.getFullYear(), d.getMonth() + 1, d.getDate()].join('-');
+  if (data.get(`opened:${a.id}`) === day) return false;
+  return data.trySet(`opened:${a.id}`, day);   // if it can't be remembered it doesn't play, or it would play every time
+}
+// fresh: he opened it from Home, rather than coming back to it
+// pinched: a pinch brought him here, so its double must not count
+function show(kind, bundle, a = null, fresh = false, pinched = fresh) {
+  clear(); shown++;
   if (kind === 'app') css[a.id].media = 'all';
-  const store = data.storageFor(kind === 'app' ? a.id : '', kind === 'app' ? a.slug : 'lundenos');
+  const was = kind === 'app' && parked.get(a.id);
+  if (was) {
+    parked.delete(a.id);
+    front = { ...was, guard: pinched && a.guard ? performance.now() + a.guard : 0 };
+    document.documentElement.dataset.front = a.id;
+    front.run.unpark(); rest.watch(); return;
+  }
+  const play = kind === 'app' && plays(a, fresh);
+  const store = data.storageFor(kind === 'app' ? a.id : '', kind === 'app' ? a.slug : 'lundenos', { keep: a?.keep, join: a?.joins && a.merge, answer: a?.opening && { 'test-intro': () => (play ? null : 'off') } });
   const run = runApp(bundle, {
     base: new URL(kind === 'app' ? `./in/${a.id}/` : './', location.href).href,
-    storage: store.api, history: historyFor(a?.id || null), geolocation, shared: window.__losShared,
+    storage: store.api, history: historyFor(a?.id || null), geolocation, shared: window.__losShared, ownClock: a?.ownClock,
   });
-  front = { kind, id: a?.id || (kind === 'starts' ? kind : null), run, app: kind === 'app' ? a : null, store };
+  front = { kind, id: a?.id || (kind === 'starts' ? kind : null), run, app: kind === 'app' ? a : null, store, guard: pinched && a?.guard ? performance.now() + a.guard : 0 };
   document.documentElement.dataset.front = a ? a.id : kind;
-  try { front.app?.start?.(run.window, { pick }); } catch (e) { reportError(e); }
+  try { front.app?.start?.(run.window, { pick, fresh }); } catch (e) { reportError(e); }
   rest.watch();
 }
 
@@ -113,9 +135,9 @@ function showHome(from) {
   show('home', home({ open: openApp, starts: openStarts, used: rest.used, low, calm: (c) => { calm = c; }, ring: (r, over, busy) => { ring = r; homeOver = over; homeBusy = busy; } }, from, came));
   keepFilm();
 }
-function showApp(a) {
-  if (a.hello && !data.get(`hello:${a.id}`)) { show('hello', hello(a, () => released(() => { if (front?.kind === 'hello') show('app', window.__losApps[a.id], a); })), a); return; }
-  show('app', window.__losApps[a.id], a);
+function showApp(a, fresh) {
+  if (a.hello && !data.get(`hello:${a.id}`)) { show('hello', hello(a, () => released(() => { if (front?.kind === 'hello') show('app', window.__losApps[a.id], a, fresh, true); })), a); return; }
+  show('app', window.__losApps[a.id], a, fresh);
 }
 
 // After a pinch, wait for the fingers to part (or a moment) before an app takes
@@ -146,7 +168,7 @@ async function pick(id, now) {                 // now(): the frame Gallery is sh
   } finally { picking = false; }
 }
 // The chosen film is kept for offline, even if it was first fetched before the offline copy was running.
-function keepFilm() { const id = chosen(); if (id) navigator.serviceWorker?.ready.then((r) => r.active?.postMessage({ keep: filmOf(id) })).catch(() => {}); }
+function keepFilm() { const id = chosen(); navigator.serviceWorker?.ready.then((r) => r.active?.postMessage({ keep: id && filmOf(id) })).catch(() => {}); }
 // His piece, grown to Gallery's size, stays until Gallery shows its own.
 function holdStill(canvas) {
   const c = document.createElement('canvas'); c.width = canvas.width; c.height = canvas.height; c.getContext('2d').drawImage(canvas, 0, 0);
@@ -164,7 +186,7 @@ async function openApp(id, spot, fingersUp = false) {
   if (!a || opening) return;
   opening = true;
   try {
-    const got = bring(id);
+    const got = Promise.race([bring(id), new Promise((_, no) => setTimeout(no, 6000))]);   // a dead connection mustn't hold Home
     if (ring) ringScale = ring.scale();
     const grown = id === 'gallery' ? calm?.grow() : null;
     if (!grown) grow(a, spot);
@@ -174,7 +196,7 @@ async function openApp(id, spot, fingersUp = false) {
     data.trySet('front', id); data.trySet('last', id);
     depth = 1;
     history.pushState(state(id, 1), '');
-    showApp(a);
+    showApp(a, true);
     // The ring may stand another way when he comes back: get its pictures ready while he looks around.
     if (id === 'gallery') front.run.window.setTimeout(() => warm(APPS, ringScale, chosen() ? PLACES.alone : PLACES.piece), 1500);
   } catch {
@@ -246,9 +268,15 @@ for (const type of ['keydown', 'pointerdown', 'input', 'change']) {
   addEventListener(type, (e) => {
     rest.used();
     const now = Date.now(); if (now - beat > 15000) { beat = now; data.seen(); }
-    if (opening && type === 'keydown') { e.preventDefault(); e.stopImmediatePropagation(); }
+    if (type !== 'keydown') return;
+    const eat = () => { e.preventDefault(); e.stopImmediatePropagation(); };
+    if (opening) { pressIn = -1; eat(); return; }
+    if (e.key !== 'Enter') return;
+    // The pinch that opened an app, held on or doubled, is not a press inside it: it must not log a drink.
+    if (!e.repeat) { if (front && performance.now() < front.guard) { pressIn = -1; eat(); } else pressIn = shown; } else if (pressIn !== shown) eat();
   }, true);
 }
+addEventListener('click', (e) => { if (e.isTrusted && front && performance.now() < front.guard) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
 let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {

@@ -2,10 +2,16 @@
 // An app brings, all optional:
 //   start(win)      right after it opens
 //   leave(win)      just before it closes, or the page is hidden
+//   stay(win)       true if, once paused, it should be found exactly as he left it (a Laser run)
+//   opening         it has one: at most once a day, 4 am to 4 am, and only on opening it from Home
+//   guard           for this many ms after opening from Home a pinch counts as part of that opening
+//   keep            names whose value goes to the second copy even when the browser is full
+//   ownClock        it measures time from the page's start (scope.js)
 //   busy(win)       true while it must not be dimmed
 //   rest            how long without input before it rests, in minutes
 //   merge           { name: join(before, theirs, ours) } for two copies that both moved on
-//   line(get)       one short line for Home
+//   joins           join at every save too, because the app saves from its own memory
+//   line(get)       one short line for Home; `ahead` puts it before the others'
 //   hello           what he is told the first time he opens it here
 //   into            where on the lens its glyph grows to: centre x, y and size, as parts of the display
 import { get, getJson, hold, trySet } from './data.js';
@@ -17,15 +23,17 @@ const svg = (inner) => `<svg viewBox="0 0 48 48" fill="none" stroke="currentColo
 // page has him back: words arriving, a swipe, or focus returning. Not knowing
 // means open, so rest never dims the lens while he is writing.
 let composer = false;
-function watchComposer(win, field) {
+function watchComposer(win, ...fields) {
   composer = false;
   const shut = () => { composer = false; };
+  for (const field of fields) {
   field.addEventListener('keydown', (e) => { composer = e.key === 'Enter'; });
   field.addEventListener('click', () => { composer = true; });
   field.addEventListener('change', shut);
   field.addEventListener('input', (e) => { if (e.inputType !== 'insertLineBreak' && e.inputType !== 'insertParagraph') shut(); });
   field.addEventListener('focus', shut);
-  win.document.addEventListener('keydown', (e) => { if (e.key !== 'Enter' || e.target !== field) shut(); });
+  }
+  win.document.addEventListener('keydown', (e) => { if (e.key !== 'Enter' || !fields.includes(e.target)) shut(); });
   win.addEventListener('focus', (e) => { if (e.target === window) shut(); });
   win.addEventListener('popstate', shut);
 }
@@ -40,6 +48,34 @@ function joinNotes(before, theirs, ours) {
   const all = [...o, ...t.filter((n) => !O.has(key(n)))].filter((n) => !B.has(key(n)) || (T.has(key(n)) && O.has(key(n))));
   return JSON.stringify(all.map((n, i) => [n, i]).sort(([x, i], [y, j]) => (Number(y?.at) || 0) - (Number(x?.at) || 0) || i - j).map(([n]) => n));
 }
+
+// Drinks, saved twice and grown apart: every drink either copy added is kept, one that either
+// took back is gone, and a size or price is the one that changed last.
+const parse = (raw) => { try { return JSON.parse(raw ?? 'null'); } catch { return undefined; } };
+function joinNight(before, theirs, ours) {
+  const list = (raw) => { const v = parse(raw); return v === null ? [] : Array.isArray(v?.drinks) ? v.drinks : null; };
+  const [b, t, o] = [before, theirs, ours].map(list);
+  if (!b || !t || !o) return undefined;
+  const map = (l) => new Map(l.map((d) => [d.id, d])), B = map(b), T = map(t), O = map(o), out = [];
+  for (const id of new Set([...T.keys(), ...O.keys()])) {
+    if (B.has(id) && !(T.has(id) && O.has(id))) continue;
+    const mine = O.get(id); out.push(mine && JSON.stringify(mine) !== JSON.stringify(B.get(id)) ? mine : T.get(id) || mine);
+  }
+  return JSON.stringify({ v: 1, drinks: out.sort((x, y) => x.t - y.t) });
+}
+function joinNights(before, theirs, ours) {    // the three most recent, as the app keeps
+  const list = (raw) => { const v = parse(raw); return v === null ? [] : Array.isArray(v?.nights) ? v.nights : null; }, [t, o] = [theirs, ours].map(list);
+  if (!t || !o) return undefined;
+  const all = new Map(); for (const n of [...t, ...o]) if (!(all.get(n.id)?.log?.length > n.log?.length)) all.set(n.id, n);
+  return JSON.stringify({ v: 1, nights: [...all.values()].sort((x, y) => x.start - y.start).slice(-3) });
+}
+function joinFields(before, theirs, ours) {
+  const [b, t, o] = [before, theirs, ours].map((x) => parse(x) ?? {}), out = { ...t };
+  for (const k in o) if (o[k] !== b[k] || !(k in t)) out[k] = o[k];
+  return JSON.stringify(out);
+}
+const joinSum = (before, theirs, ours) => String((Number(ours) || 0) + Math.max(0, (Number(theirs) || 0) - (Number(before) || 0)));
+const joinTop = (before, theirs, ours) => String(Math.max(Number(theirs) || 0, Number(ours) || 0));
 
 export const APPS = [
   {
@@ -69,9 +105,39 @@ export const APPS = [
       return n && typeof n.text === 'string' ? n.text.replace(/\s+/g, ' ').trim() : '';
     },
   },
-  { id: 'calc', slug: 'calculator', name: 'Calculator', hue: '255,206,92', glyph: svg('<rect x="10" y="5" width="28" height="38" rx="6"/><path d="M16.5 14h15"/><path d="M17 24.5h.01M24 24.5h.01M31 24.5h.01M17 34h.01M24 34h.01M31 34h.01" stroke-width="4"/>') },
+  { id: 'calc', slug: 'calculator', name: 'Calculator', hue: '255,206,92', ready: true, rest: 3, into: [0.5, 0.5, 0.8], guard: 500,
+    start(win, { fresh }) {
+      const root = win.document.getElementById('calc-app'), sum = root.calcSum, was = getJson('calc:sum');
+      watchComposer(win, win.document.getElementById('calc-dictate'));
+      const words = (v) => v === null || typeof v === 'string';
+      if (was && typeof was.src === 'string' && Number.isFinite(was.ans) && words(was.lastDone) && typeof was.hist === 'string' && (was.shown === null || typeof was.shown?.error === 'string' || Number.isFinite(was.shown?.value))) sum.set(was);
+      if (!fresh) sum.still();
+      // The app marks its element each time it shows something new: that is when the sum is saved.
+      let last = get('calc:sum');
+      new win.MutationObserver(() => { const s = JSON.stringify(sum.get()); if (s !== last && trySet('calc:sum', s)) last = s; }).observe(root, { attributes: true, attributeFilter: ['data-expr', 'data-answer', 'data-hist'] });
+    },
+    leave(win) { const f = win.document.getElementById('calc-dictate'); if (f?.value) f.dispatchEvent(new Event('change', { bubbles: true })); },
+    busy: () => composer,
+    glyph: svg('<rect x="10" y="5" width="28" height="38" rx="6"/><path d="M16.5 14h15"/><path d="M17 24.5h.01M24 24.5h.01M31 24.5h.01M17 34h.01M24 34h.01M31 34h.01" stroke-width="4"/>') },
   { id: 'translate', slug: 'live-translate', name: 'Translate', hue: '255,138,92', glyph: svg('<path d="M6 27c9 0 18-6 24-18" stroke-width="4"/><path d="M13 40c10 0 19-6 25-16" stroke-width="4"/><path d="M38.5 11v0" stroke-width="5"/>') },
-  { id: 'drinks', slug: 'drink-counter', name: 'Drinks', hue: '255,178,62', glyph: svg('<path d="M12 6l3.4 33a3.4 3.4 0 0 0 3.4 3h10.4a3.4 3.4 0 0 0 3.4-3L36 6"/><path d="M13.6 19c3.5-2.6 7-2.6 10.4 0s7 2.6 10.4 0"/>') },
+  { id: 'drinks', slug: 'drink-counter', name: 'Drinks', hue: '255,178,62', ready: true, rest: 3, into: [0.5, 0.5, 0.8], guard: 500, opening: true, ahead: true,
+    hello: ['Starts fresh', 'Your earlier nights are still in the Drink Counter app.'],
+    start(win) {
+      watchComposer(win, win.document.getElementById('dc-price-input'), win.document.getElementById('dc-weight-input'));
+      // Another copy, or the second copy answering late, knows of a drink this one doesn't: take it in, on whatever screen he is.
+      const take = win.document.querySelector('.dc').dcTake;
+      win.addEventListener('storage', (e) => { if (/:(night|nights|prices|profile)$/.test(e.key)) take(); });
+    },
+    leave(win) { for (const id of ['dc-price-input', 'dc-weight-input']) { const f = win.document.getElementById(id); if (f?.value) f.dispatchEvent(new Event('change', { bubbles: true })); } },
+    busy: () => composer,
+    keep: ['drinks:night', 'drinks:nights', 'drinks:prices', 'drinks:profile'],
+    joins: true, merge: { 'drinks:night': joinNight, 'drinks:nights': joinNights, 'drinks:prices': joinFields, 'drinks:profile': joinFields },
+    line() {                                     // while a night is running; it ends 3 hours after its last drink, as in the app
+      const all = getJson('drinks:night')?.drinks, d = Array.isArray(all) ? all.filter((x) => Number.isFinite(x?.t) && x.size > 0) : [];
+      if (!d.length || Date.now() - Math.max(...d.map((x) => x.t)) >= 3 * 3600e3) return '';
+      const n = d.reduce((s, x) => s + x.size, 0); return `${n} ${n === 1 ? 'drink' : 'drinks'} tonight`;
+    },
+    glyph: svg('<path d="M12 6l3.4 33a3.4 3.4 0 0 0 3.4 3h10.4a3.4 3.4 0 0 0 3.4-3L36 6"/><path d="M13.6 19c3.5-2.6 7-2.6 10.4 0s7 2.6 10.4 0"/>') },
   { id: 'gallery', slug: 'pixel-gallery', name: 'Gallery', hue: '196,130,255', ready: true, rest: 10, into: [0.5, 0.5, 0.8],
     // The one thing LundenOS adds: a pinch puts the piece showing in the ring, or takes it out, and goes Home.
     start(win, { pick }) {
@@ -86,6 +152,22 @@ export const APPS = [
       stage.addEventListener('click', go);         // a pinch can arrive as a bare click
     },
     glyph: svg('<rect x="5" y="9" width="38" height="30" rx="4"/><path d="M11 33l9.5-11 7 7.5 4-4L37 32"/><circle cx="32.5" cy="17.5" r="2.6"/>') },
-  { id: 'laser', slug: 'laser-shooter', name: 'Laser', hue: '255,92,98', glyph: svg('<circle cx="24" cy="24" r="12.5"/><path d="M24 5v11M24 32v11M5 24h11M32 24h11"/><circle cx="24" cy="24" r="1.6" fill="currentColor" stroke="none"/>') },
+  { id: 'laser', slug: 'laser-shooter', name: 'Laser', hue: '255,92,98', ready: true, rest: 3, into: [0.5, 0.5, 0.56], guard: 500, opening: true, ownClock: true,
+    busy: (win) => ['intro', 'run', 'ending'].includes(win.document.getElementById('ls-app')?.dataset.state),
+    stay: (win) => win.document.getElementById('ls-app')?.dataset.state === 'paused',
+    joins: true, merge: { 'laser:score': joinSum, 'laser:xp': joinSum, 'laser:best': joinTop },
+    start(win) {
+      // Points earned in another copy: this one only ever goes up to them, between runs or as one goes on.
+      const game = win.lsTest, root = win.document.getElementById('ls-app');
+      const rise = (name, mine, set) => { const v = Number(win.localStorage.getItem(`laser-shooter:${name}`)); if (v > (mine || 0) && v < 2 ** 31) set(v); };
+      const up = () => {
+        const s = game.state();
+        rise('score', s.total, game.setScore); rise('best', s.best, game.setBest);
+        if (['ready', 'results'].includes(s.state)) rise('xp', s.xp, game.setXP);   // in a run it would count as earned in it
+      };
+      win.addEventListener('storage', (e) => { if (/:(score|xp|best)$/.test(e.key)) up(); });
+      new win.MutationObserver(up).observe(root, { attributes: true, attributeFilter: ['data-state'] });
+    },
+    glyph: svg('<circle cx="24" cy="24" r="12.5"/><path d="M24 5v11M24 32v11M5 24h11M32 24h11"/><circle cx="24" cy="24" r="1.6" fill="currentColor" stroke="none"/>') },
 ];
 export const app = (id) => APPS.find((a) => a.id === id && a.ready);

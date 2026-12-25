@@ -14,7 +14,7 @@
 export const NAMES = ['window', 'self', 'globalThis', 'document', 'navigator', 'localStorage', 'history',
   'addEventListener', 'removeEventListener', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval',
   'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback', 'cancelIdleCallback', 'matchMedia', 'visualViewport', 'fetch', 'createImageBitmap',
-  'ResizeObserver', 'IntersectionObserver', 'MutationObserver', 'Worker', 'Audio', 'AudioContext', 'webkitAudioContext'];
+  'ResizeObserver', 'IntersectionObserver', 'MutationObserver', 'Worker', 'Audio', 'AudioContext', 'webkitAudioContext', 'performance'];
 
 const real = window;
 
@@ -33,14 +33,16 @@ function standIn(target, over, onSet) {
 }
 
 // bundle: { html, scripts: [{ shared?, data, run }] } from in/<id>.js
-// env: { base, storage, storageEvent(e), history, geolocation, shared }
+// env: { base, storage, storageEvent(e), history, geolocation, shared, ownClock }
+// ownClock: performance.now() counts from when this app opened, as if that were the page's start.
 export function runApp(bundle, env) {
   let dead = false;
   let ready = 'loading';
   let current = null;                          // the running script, for document.currentScript
   let resting = false, said = document.hidden; // held still by rest; what the app was last told about being hidden
+  let parked = null;                           // left, but kept as it was (park below)
   const offs = new Set();
-  const things = new Set();                    // { stop() } for observers, workers, sound, WebGL
+  const things = new Set();                    // { stop(), hold?(), back?() } for observers, workers, sound, WebGL
   const added = new Set();                     // globals the app put on window (its test hooks)
   const own = { popstate: [], storage: [], DOMContentLoaded: [], load: [], pagehide: [], visibilitychange: [] };
   const guard = (fn) => (...a) => { if (!dead) return typeof fn === 'function' ? fn(...a) : undefined; };
@@ -68,8 +70,10 @@ export function runApp(bundle, env) {
   function drop(id) { const j = jobs.get(id); if (j) { disarm(j); jobs.delete(id); } }
 
   // ---- listeners on the page itself. (Those on the app's own elements go with the elements.)
+  const lists = [];                            // so that parking can take them off the page and put them back
   function listen(target, names) {
     const live = [];
+    lists.push({ target, live, names });
     return {
       addEventListener(type, fn, opts) {
         if (dead || !fn) return;
@@ -98,7 +102,9 @@ export function runApp(bundle, env) {
   }
 
   // ---- things that keep running unless someone stops them
-  const wrap = (Real, stop) => Real && class extends Real { constructor(...a) { super(...a); things.add({ stop: () => stop(this) }); } };
+  const wrap = (Real, stop, more) => Real && class extends Real { constructor(...a) { super(...a); things.add({ stop: () => stop(this), ...more?.(this) }); } };
+  // Sound hardware sleeps whenever the app is hidden, resting or parked, and goes on only if it was on.
+  const sleeps = (c) => { let was = false; return { hold() { if (c.state === 'running') { was = true; quiet(() => c.suspend()); } }, back() { if (was) { was = false; quiet(() => c.resume()); } } }; };
   const quiet = (fn) => { try { const p = fn(); p?.catch?.(() => {}); } catch { /* already gone */ } };
   const over = {
     localStorage: env.storage, history: env.history,
@@ -116,15 +122,19 @@ export function runApp(bundle, env) {
       return b;
     })),
     matchMedia(q) { const m = real.matchMedia(q); return standIn(m, listen(m, [])); },
-    ResizeObserver: wrap(real.ResizeObserver, (o) => o.disconnect()),
+    // Parked elements measure as nothing: the app mustn't hear that.
+    ResizeObserver: real.ResizeObserver && wrap(class extends real.ResizeObserver { constructor(fn) { super((...a) => { if (!parked && !dead) fn(...a); }); } }, (o) => o.disconnect()),
     IntersectionObserver: wrap(real.IntersectionObserver, (o) => o.disconnect()),
     MutationObserver: wrap(real.MutationObserver, (o) => o.disconnect()),
     Worker: wrap(real.Worker, (w) => w.terminate()),
-    Audio: wrap(real.Audio, (a) => { a.pause(); a.removeAttribute('src'); a.load(); }),
-    AudioContext: wrap(real.AudioContext, (c) => quiet(() => c.close())),
-    webkitAudioContext: wrap(real.webkitAudioContext, (c) => quiet(() => c.close())),
+    // A sound's address, too, is relative to the app's own folder.
+    Audio: wrap(real.Audio && class extends real.Audio { get src() { return super.src; } set src(u) { super.src = new URL(u, env.base).href; } }, (a) => { a.pause(); a.removeAttribute('src'); a.load(); }),
+    AudioContext: wrap(real.AudioContext, (c) => quiet(() => c.close()), sleeps),
+    webkitAudioContext: wrap(real.webkitAudioContext, (c) => quiet(() => c.close()), sleeps),
     ...listen(real, ['popstate', 'storage', 'DOMContentLoaded', 'load', 'pagehide', 'visibilitychange']),
   };
+  const born = performance.now();
+  over.performance = env.ownClock ? standIn(real.performance, { now: () => real.performance.now() - born }) : real.performance;
   if (real.visualViewport) over.visualViewport = standIn(real.visualViewport, listen(real.visualViewport, []));
 
   // ---- the page, as this app sees it
@@ -160,11 +170,11 @@ export function runApp(bundle, env) {
   // An app's own offline copy is LundenOS's job here, so it finds no service worker to register.
   over.navigator = standIn(navigator, { serviceWorker: undefined, geolocation: env.geolocation });
   const win = standIn(real, over, (k) => { if (!(k in real)) added.add(k); });
-  over.window = over.self = over.globalThis = win;
+  over.window = over.self = over.globalThis = docOver.defaultView = win;
 
   function tell() {                            // hidden or shown, for real or by rest: said once per change
     const h = resting || doc.hidden;
-    if (h !== said) { said = h; emit('visibilitychange', new Event('visibilitychange')); }
+    if (h !== said) { said = h; emit('visibilitychange', new Event('visibilitychange')); for (const x of things) h ? x.hold?.() : x.back?.(); }
   }
   doc.addEventListener('visibilitychange', tell);
   offs.add(() => doc.removeEventListener('visibilitychange', tell));
@@ -175,6 +185,8 @@ export function runApp(bundle, env) {
   const t = doc.createElement('template');
   t.innerHTML = bundle.html;
   t.content.querySelectorAll('canvas').forEach(canvas);
+  // Some apps reach the page through their own element: that must be this page too.
+  for (const el of t.content.children) Object.defineProperty(el, 'ownerDocument', { configurable: true, get: () => over.document });
   doc.body.prepend(t.content);
   const args = NAMES.map((n) => over[n]);
   for (const s of bundle.scripts) {
@@ -192,6 +204,31 @@ export function runApp(bundle, env) {
     storage(e) { emit('storage', e); },
     pause() { if (dead || resting) return; resting = true; tell(); for (const j of jobs.values()) disarm(j); },
     resume() { if (dead || !resting) return; resting = false; for (const j of jobs.values()) arm(j); tell(); },
+    // Left, but to be found exactly as it was: off the page, silent, holding only its memory.
+    park() {
+      if (dead || parked) return;
+      this.pause();
+      const css = [...html.style].filter((k) => !before.css.includes(`${k}:`)).map((k) => [k, html.style.getPropertyValue(k)]);
+      parked = { cls: [...html.classList].filter((c) => !before.cls.split(/\s+/).includes(c)), css, els: [...doc.body.children].filter((el) => !mine.has(el)), globals: [...added].map((k) => [k, real[k]]) };
+      for (const { target, live, names } of lists) for (const l of live) if (!names.includes(l.type)) target.removeEventListener(l.type, l.fn, l.cap);
+      doc.removeEventListener('visibilitychange', tell);
+      const away = document.createDocumentFragment(); parked.away = away; away.append(...parked.els);
+      html.classList.remove(...parked.cls); for (const [k] of css) html.style.removeProperty(k);
+      for (const k of added) delete real[k];
+    },
+    unpark() {
+      if (dead || !parked) return;
+      const p = parked;
+      mine.clear(); for (const el of doc.body.children) mine.add(el);
+      before.cls = html.className; before.css = html.style.cssText;
+      html.classList.add(...p.cls); for (const [k, v] of p.css) html.style.setProperty(k, v);
+      for (const [k, v] of p.globals) real[k] = v;
+      doc.body.prepend(p.away);
+      for (const { target, live, names } of lists) for (const l of live) if (!names.includes(l.type)) target.addEventListener(l.type, l.fn, l.cap);
+      doc.addEventListener('visibilitychange', tell);
+      parked = null;
+      this.resume();
+    },
     count() {
       const n = (kind) => (resting ? 0 : [...jobs.values()].filter((j) => j.kind === kind).length);
       return { listeners: offs.size, timeouts: n('timeout'), intervals: n('interval'), frames: n('frame'), things: things.size, waiting: resting ? jobs.size : 0 };
@@ -206,6 +243,7 @@ export function runApp(bundle, env) {
       jobs.clear(); offs.clear(); things.clear();
       for (const k in own) own[k] = [];
       quiet(() => real.speechSynthesis?.cancel());
+      if (parked) { parked = null; return; }   // already off the page
       // Taking a focused field off the page makes it "lose focus"; the app has already stopped and must not hear it.
       const hush = (e) => e.stopImmediatePropagation(), late = ['blur', 'focusout', 'change'];
       for (const t of late) real.addEventListener(t, hush, true);

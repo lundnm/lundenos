@@ -91,9 +91,10 @@ export function home(shell, from, arrive = null) {
         text($('los-date'), today());
         if (was !== t + s.temp) calm.measure();
         draw(hour(s.time));
+        line();                                // a night may have ended
       }
       function line() {
-        const t = APPS.map((a) => a.ready && a.line?.()).find(Boolean) || '';
+        const t = [...APPS].sort((a, b) => !!b.ahead - !!a.ahead).map((a) => a.ready && a.line?.()).find(Boolean) || '';
         text($('los-line'), t);
         // By its first real letter, as text usually reads: Hebrew and Arabic scripts start from the right.
         $('los-line').dir = /^[\u0590-\u08ff\ufb1d-\ufefc]/.test(t.replace(/^[^\p{L}]+/u, '')) ? 'rtl' : 'ltr';
@@ -221,8 +222,10 @@ export function hello(a, done) {
   return {
     html: `<main class="los-say" style="--hue:${a.hue}"><div>${a.glyph}<h1>${esc(a.hello[0])}</h1><p>${esc(a.hello[1])}</p></div></main>`,
     scripts: [{ run() {
-      let over = false;
-      const go = (e) => { e.preventDefault(); e.stopImmediatePropagation(); if (over || e.repeat) return; over = true; trySet(`hello:${a.id}`, '1'); done(e); };
+      // The pinch that brought it here, doubled, must not wipe it unread: pinches count from 0.85 s after it is on the display. Swipes and Back at once.
+      let over = false, seen = Infinity;
+      this.requestAnimationFrame(() => this.requestAnimationFrame(() => { seen = performance.now(); }));
+      const go = (e) => { e.preventDefault(); e.stopImmediatePropagation(); if (over || e.repeat || (!/^Arrow/.test(e.key) && !(performance.now() - seen >= 850))) return; over = true; trySet(`hello:${a.id}`, '1'); done(e); };
       this.addEventListener('keydown', go, true);
       this.addEventListener('pointerdown', go, true);
     } }],
