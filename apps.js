@@ -1,4 +1,4 @@
-// The six apps, in his order. `ready` ones open; the rest wait for their slice.
+// The apps, in his order; Claude last, so it stands one swipe left of the first. `ready` ones open.
 // An app brings, all optional:
 //   start(win)      right after it opens
 //   leave(win)      just before it closes, or the page is hidden
@@ -13,10 +13,20 @@
 //   joins           join at every save too, because the app saves from its own memory
 //   line(get)       one short line for Home; `ahead` puts it before the others'
 //   hello           what he is told the first time he opens it here
+//   own             its screens are LundenOS's own files, not made by tools/build.mjs from another app
 //   into            where on the lens its glyph grows to: centre x, y and size, as parts of the display
 import { get, getJson, hold, trySet } from './data.js';
 
 const svg = (inner) => `<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
+
+// Claude's own drawing, not a company's: something said (the bubble) to a computer (the prompt and its cursor).
+export const BUBBLE = 'M12.5 6h23a8 8 0 0 1 8 8v12.5a8 8 0 0 1-8 8H24.5L14.5 43v-8.5h-2a8 8 0 0 1-8-8V14a8 8 0 0 1 8-8z';
+export const CLAUDE = svg(`<path d="${BUBBLE}"/><path d="M15 14.5l6 5.7-6 5.8" stroke-width="3"/><path d="M26 26.2h7.5" stroke-width="3"/>`);
+// Waiting for him: a dot for an answer, a dot in a ring when Claude needs him. Told by shape first, colour second.
+export const MARK = {
+  replied: '<svg class="cl-m" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="5.6" fill="currentColor"/></svg>',
+  needs: '<svg class="cl-m" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.4" fill="currentColor"/><circle cx="12" cy="12" r="9.8" fill="none" stroke="currentColor" stroke-width="2.3"/></svg>',
+};
 
 // Is the system's text composer open over the page? Nothing says so. It opens on
 // a pinch in the field, and we count it as open until something shows that the
@@ -169,5 +179,8 @@ export const APPS = [
       new win.MutationObserver(up).observe(root, { attributes: true, attributeFilter: ['data-state'] });
     },
     glyph: svg('<circle cx="24" cy="24" r="12.5"/><path d="M24 5v11M24 32v11M5 24h11M32 24h11"/><circle cx="24" cy="24" r="1.6" fill="currentColor" stroke="none"/>') },
+  { id: 'claude', slug: 'claude', name: 'Claude', hue: '104,240,160', ready: true, own: true, rest: 3, into: [0.113, 0.137, 0.073], guard: 500,
+    busy: () => !!window.__losApps?.claude?.busy(),
+    glyph: CLAUDE },
 ];
 export const app = (id) => APPS.find((a) => a.id === id && a.ready);

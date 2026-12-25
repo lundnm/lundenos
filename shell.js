@@ -7,8 +7,9 @@
 // Leaving the glasses app starts this page over, so each start opens the app he
 // was last in, with Home already one Back behind it.
 import { runApp } from './scope.js';
-import { APPS, app } from './apps.js';
+import { APPS, app, MARK } from './apps.js';
 import * as data from './data.js';
+import { peek, waiting } from './link.js';
 import { battery as used, chosen, hello, home, reduced, ringTimes, starts } from './home.js';
 import { filmOf, loadPiece } from './piece.js';
 import { createRest } from './rest.js';
@@ -43,6 +44,7 @@ const rest = createRest({
   busy,
   pause: () => front.run.pause(),
   resume: () => front?.run.resume(),
+  lamp: () => (waiting().n ? MARK[waiting().need ? 'needs' : 'replied'] : ''), minute: peek,
   log, beat: data.seen, calm: () => (front?.kind === 'home' ? calm : null),
   time() {
     const fixed = /^\d{1,2}:\d{2}$/.exec(new URLSearchParams(location.search).get('statusClock') || data.get('status-clock') || '');
@@ -55,7 +57,7 @@ const rest = createRest({
 const css = {};                                // each app's stylesheet applies only while it is in front
 const loading = {};
 function bring(id) {
-  return loading[id] ||= new Promise((ok, no) => {
+  return loading[id] ||= app(id)?.own ? bringOwn(id) : new Promise((ok, no) => {
     const link = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: `./in/${id}/app.css`, media: 'not all' });
     const js = Object.assign(document.createElement('script'), { src: `./in/${id}.js` });
     const failed = () => { delete loading[id]; link.remove(); js.remove(); no(new Error(id)); };
@@ -65,6 +67,14 @@ function bring(id) {
     css[id] = link;
     document.head.append(link, js);
   });
+}
+
+async function bringOwn(id) {
+  const link = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: `./${id}.css`, media: 'not all' });
+  try {
+    const seen = new Promise((ok, no) => { link.onload = ok; link.onerror = no; }); document.head.append(link);
+    const [it] = await Promise.all([import(`./${id}.js`), seen]); css[id] = link; (window.__losApps ||= {})[id] = it;
+  } catch (e) { delete loading[id]; link.remove(); throw e; }
 }
 
 const state = (id, d, s = null) => ({ los: 1, id, d, s });
@@ -312,7 +322,7 @@ window.lundenos = Object.freeze({
   storage: () => ({ ...data.facts }),
   ring: () => (front?.kind === 'home' && ring ? { at: ring.at(), to: APPS[ring.target()].id, moving: ring.moving(), made: ring.made(), bytes: ring.bytes(), now: ring.seen } : null),
   calm: () => ({ stage: rest.stage(), centre: chosen(), ...(front?.kind === 'home' ? calm?.state() : null) }),
-  ringTimes, wrist: () => data.getJson('wrist'), wristNow: () => (front?.kind === 'home' ? homeBusy?.wrist() : null),
+  waiting, ringTimes, wrist: () => data.getJson('wrist'), wristNow: () => (front?.kind === 'home' ? homeBusy?.wrist() : null),
 });
 
 // ------------------------------------------------------------------ start

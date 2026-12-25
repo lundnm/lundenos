@@ -1,11 +1,12 @@
 // Home, and the two small screens LundenOS draws itself. Each is run by
 // scope.js like an app, so leaving one stops everything it started.
-import { APPS, app } from './apps.js';
+import { APPS, app, MARK } from './apps.js';
+import { waiting, watch } from './link.js';
 import { drawArc, hue } from './arc.js';
 import { get, getJson, trySet } from './data.js';
 import { createCalm } from './calm.js';
 import { ALONE, createPiece, loadPiece, PIECES, readyPiece } from './piece.js';
-import { createRing, PLACES } from './ring.js';
+import { createRing, PLACES, spread } from './ring.js';
 import { Grip, NOBAND_MS, Wrist } from './twist.js';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -15,8 +16,9 @@ const HOME = `<main class="los-home" aria-label="Home">
   <div class="los-now"><p class="los-time" id="los-time"></p><p class="los-side"><span id="los-temp"></span><span id="los-half"></span></p></div>
   <p class="los-date" id="los-date"></p>
   <p class="los-line" id="los-line"></p>
-  <canvas class="los-ring" id="los-far" aria-hidden="true"></canvas><canvas class="los-ring" id="los-piece" aria-hidden="true"></canvas><canvas class="los-ring" id="los-ring" aria-hidden="true"></canvas>
+  <canvas class="los-ring" id="los-far" aria-hidden="true"></canvas><canvas class="los-ring" id="los-piece" aria-hidden="true"></canvas><canvas class="los-ring" id="los-ring" aria-hidden="true"></canvas><canvas class="los-ring" id="los-glint" aria-hidden="true" width="1" height="1"></canvas>
   <button type="button" class="los-front"><i class="los-spot" aria-hidden="true"></i><span class="los-name" id="los-name"></span></button>
+  <i class="los-lamp" id="los-lamp" aria-hidden="true"></i>
   <div data-sl-host hidden></div>
 </main>`;
 
@@ -49,14 +51,42 @@ export function home(shell, from, arrive = null) {
           const near = Math.round(p), i = ((near % N) + N) % N, off = p - near;
           if (i !== shown) { shown = i; name.innerHTML = APPS[i].name + (APPS[i].ready ? '' : '<small>Soon</small>'); }
           name.style.opacity = off ? Math.max(0, 1 - Math.abs(off) * 3.2).toFixed(3) : '';
+          place0 = p; glint();
           name.style.transform = off ? `translateX(${(-off * 25).toFixed(2)}vmin)` : '';
         },
       });
       rename(); ring.aside(ALONE.includes(mine0));
       // ---- the piece in the middle, and how Home goes quiet
       let calm = null;
+      // ---- what Claude has waiting for him: its icon lit, one short line, and at rest a small light by the clock
+      const CL = APPS.findIndex((a) => a.id === 'claude'), veil = $('los-glint'), lampAt = $('los-lamp'), place = mine0 ? PLACES.piece : PLACES.alone;
+      let place0 = Math.max(0, APPS.findIndex((a) => a.id === last)), k = 0, litAt = -9e3, drawnLit = false, swell = 0;
+      const ease = (x) => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
+      // A glow behind it and a spark at its corner, standing where the ring stands its pictures.
+      function glint() {
+        const lit = waiting().n && k ? 1 - ease((calm ? calm.at()[0] : 0) * 5) : 0; if (!lit && !drawnLit) return;
+        if (veil.width !== Math.round(600 * k)) veil.width = veil.height = Math.round(600 * k);
+        const x = veil.getContext('2d'); x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, veil.width, veil.height); drawnLit = !!lit; if (!lit) return;
+        const th = spread(((CL - place0) * Math.PI * 2) / N), T = (place.tilt * Math.PI) / 180, c = Math.cos(th), s = Math.sin(th), d = 500 / (2.4 - c * Math.cos(T)), X = 300 + s * d, Y = place.cy + c * Math.sin(T) * d, size = 0.385 * d * (c > 0.9 ? 1.08 : 1);
+        const u = Math.min(1, (performance.now() - litAt) / 1500), sw = u < 1 ? Math.sin(Math.PI * u) : 0, a = lit * (0.35 + 0.65 * ((c + 1) / 2) ** 2) * ease(u * 3), hue = APPS[CL].hue;
+        x.setTransform(k, 0, 0, k, 0, 0); x.globalCompositeOperation = 'lighter';
+        const G = (gx, gy, r, i) => { const g = x.createRadialGradient(gx, gy, 0, gx, gy, r); g.addColorStop(0, `rgba(${hue},${i})`); g.addColorStop(0.45, `rgba(${hue},${i * 0.4})`); g.addColorStop(1, `rgba(${hue},0)`); x.fillStyle = g; x.fillRect(gx - r, gy - r, 2 * r, 2 * r); };
+        G(X, Y, size * (0.78 + 0.3 * sw), 0.3 * a + 0.2 * sw);
+        const dx = X + size * 0.43 * Math.cos(0.72 * s) - size * 0.03 * Math.abs(s), dy = Y - size * 0.375, r = size * 0.058 * (1 + 0.7 * sw);
+        G(dx, dy, r * 3.4, 0.7 * a); x.globalCompositeOperation = 'source-over'; x.fillStyle = `rgba(236,255,244,${a})`; x.beginPath(); x.arc(dx, dy, r, 0, 7); x.fill();
+      }
+      function lamp(G, S, c) {                 // where the moving clock is
+        const u = (parseFloat(getComputedStyle(doc.documentElement).getPropertyValue('--los-u')) || 6) / 6;
+        lampAt.style.opacity = waiting().n ? (ease((G - 0.55) / 0.4) * (1 - 0.35 * ease((S - 0.7) / 0.3))).toFixed(3) : 0; lampAt.style.transform = `translate(${((c.x - 25) * u).toFixed(2)}px,${((c.y + c.h / 2 + 0.5) * u).toFixed(2)}px)`; glint();
+      }
+      function grown() { glint(); if (performance.now() - litAt < 1600) swell = win.requestAnimationFrame(grown); else swell = 0; }
+      const news = watch(win, () => {
+        const w = waiting(); if (w.fresh && !reduced()) { litAt = performance.now(); if (!swell) grown(); }
+        if (calm.state === 'active') line(w.fresh); else { line(); lampAt.classList.toggle('swell', !!w.fresh); if (calm.state === 'idle' && !calm.moving()) lampAt.style.opacity = w.n ? 1 : 0; } glint();
+      });
+      win.addEventListener('pagehide', () => news.end());
       const piece = createPiece(win, $('los-piece'), { ring, foot: () => (mine0 ? PLACES.piece : PLACES.alone).cy + 46, still: () => reduced() || shell.low(), moves: () => !!calm?.moving() });
-      calm = createCalm(win, { home: doc.querySelector('.los-home'), time: $('los-time'), temp: $('los-temp'), half: $('los-half'), date: $('los-date'), front, line: $('los-line'), arc: canvas }, { ring, piece, reduced });
+      calm = createCalm(win, { home: doc.querySelector('.los-home'), time: $('los-time'), temp: $('los-temp'), half: $('los-half'), date: $('los-date'), front, line: $('los-line'), arc: canvas }, { ring, piece: { get on() { return piece.on; }, use: piece.use, set(G, S, c, h) { piece.set(G, S, c, h); lamp(G, S, c); } }, reduced });
       calm.chosen(!!mine0);
       const slide = () => { if (reduced()) name.animate?.([{ opacity: 0 }, { opacity: 1 }], 180); };
       function turn(d) { ring.turn(d); rename(); if (reduced()) name.animate?.([{ opacity: 0 }, { opacity: 1 }], 180); }
@@ -78,7 +108,7 @@ export function home(shell, from, arrive = null) {
         const now = hue(h).map(Math.round);
         drawArc(canvas, h, box.width, box.height, u, dpr);
         doc.querySelector('.los-home').style.setProperty('--now', now.join(','));
-        ring.size((u / 6) * dpr, now); piece.size((u / 6) * dpr);
+        ring.size((u / 6) * dpr, now); piece.size((u / 6) * dpr); k = (u / 6) * dpr; glint();
       }
       const text = (el, t) => { if (el.textContent !== t) el.textContent = t; };
       // "Thu, Dec 24". Looked at whenever the time is, so it has no timer of its own.
@@ -93,7 +123,11 @@ export function home(shell, from, arrive = null) {
         draw(hour(s.time));
         line();                                // a night may have ended
       }
-      function line() {
+      let marked = '';
+      function line(fresh) {                   // the most urgent wins: Claude, then tonight's drinks, then his pinned note
+        const w = waiting(), kind = !w.n ? '' : w.need ? 'needs' : 'replied', words = !w.n ? '' : w.n === 1 ? (w.need ? 'Claude needs you' : 'Claude replied') : `Claude${w.need ? ' needs you' : ''} · ${w.n} waiting`;
+        if (words !== marked) { marked = words; lampAt.innerHTML = kind ? MARK[kind] : ''; $('los-line').innerHTML = kind ? MARK[kind] + words : ''; $('los-line').dir = 'ltr'; if (fresh && kind) { $('los-line').firstChild.classList.add('swell'); $('los-line').animate?.([{ opacity: 0 }, { opacity: 1 }], 320); } }
+        if (words) return;
         const t = [...APPS].sort((a, b) => !!b.ahead - !!a.ahead).map((a) => a.ready && a.line?.()).find(Boolean) || '';
         text($('los-line'), t);
         // By its first real letter, as text usually reads: Hebrew and Arabic scripts start from the right.
@@ -175,8 +209,8 @@ export function home(shell, from, arrive = null) {
         if (doc.activeElement !== front) front.focus({ preventScroll: true });
       });
       doc.addEventListener('visibilitychange', () => {   // rest says this too
-        if (!doc.hidden) { tick(); wrist.start(); piece.play(); return; }
-        rest(); piece.pause();
+        if (!doc.hidden) { tick(); wrist.start(); piece.play(); news.go(); return; }
+        rest(); piece.pause(); news.hush();
         if (document.hidden) calm.reset();      // really hidden: he comes back to Home as he uses it
       });
       // Swiping up five times on Home shows the quiet record of starts and returns.
@@ -212,7 +246,7 @@ export function home(shell, from, arrive = null) {
 
       front.focus({ preventScroll: true });
       shell.ring(ring, rest, Object.assign(() => grip.active(performance.now()), { wrist: () => wrist.state }));
-      if (!doc.hidden) wrist.start();
+      if (!doc.hidden) { wrist.start(); news.go(); }
     } }],
   };
 }

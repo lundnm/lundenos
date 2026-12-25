@@ -13,7 +13,8 @@
 const ART = 60000;                             // how long the art plays
 const LATE = 30000;                            // a timer this late means the page itself was stopped: he has just come back
 
-// o: { limit() ms, busy(), pause(), resume(), log(kind, more), time(), beat(), calm() }
+// o: { limit() ms, busy(), pause(), resume(), log(kind, more), time(), beat(), calm(), lamp(), minute() }
+// lamp(): the small light beside the clock, if something waits for him. minute(): look again; true if that changed.
 // calm(): Home's { ready(), idle(), dark(then), wake() } while Home is in front, else null
 export function createRest(o) {
   const html = document.documentElement;
@@ -57,7 +58,7 @@ export function createRest(o) {
     html.classList.add('los-resting');
     el = document.createElement('div');
     el.className = now ? 'los-rest now' : 'los-rest'; el.id = 'los-rest';
-    el.innerHTML = '<p id="los-rest-time"></p>';
+    el.innerHTML = '<p id="los-rest-time"><span><b></b><i class="los-lamp"></i></span></p>';
     html.append(el);
     tick();
     if (!now) void el.offsetWidth;
@@ -66,11 +67,14 @@ export function createRest(o) {
   function tick(planned) {
     clearTimeout(ticking);
     if (planned && Date.now() - planned > LATE) { wake(); return; }
-    el.firstChild.textContent = o.time();
+    el.querySelector('b').textContent = o.time();
+    if (!planned) lamp(); else { const mine = el; o.minute?.().then((y) => { if (y && el === mine) lamp(true); }); }
     if (planned && new Date().getMinutes() % 5 === 0) o.beat();   // so a restart knows how long it rested
     const ms = 60000 - (Date.now() % 60000) + 30, at = Date.now() + ms;
     ticking = setTimeout(() => tick(at), ms);
   }
+
+  function lamp(fresh) { const i = el.querySelector('i'), was = i.innerHTML; i.innerHTML = o.lamp?.() || ''; i.classList.toggle('swell', !!fresh && !!i.innerHTML && i.innerHTML !== was); }
 
   function wake() {
     if (!since) { used(); return false; }
