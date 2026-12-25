@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src 'self'; img-src 'self'; connect-src https://*.ts.net; base-uri 'none'; form-action 'none'">
+<title>Check</title>
+<link rel="icon" href="favicon.png">
+<!-- A short check, for one visit. It stands alone: nothing else here loads it, and
+     it changes nothing of LundenOS's. The address it talks to comes after the # of
+     the link it was opened with, and is not written in any public file. -->
+<style>
+@font-face { font-family: "Los"; src: url("font/los.woff2") format("woff2"); font-weight: 200 600; }
+* { box-sizing: border-box; margin: 0; }
+html, body { background: #000; color: #fff; font: 400 28px/1.28 "Los", system-ui, sans-serif; overflow: hidden; }
+main { block-size: 100vh; min-block-size: 100vw; padding: 40px 44px 36px; display: flex; flex-direction: column; gap: 18px; }
+h1 { font-size: 44px; line-height: 1.08; font-weight: 500; }
+h1.good { color: #68f0a0; } h1.bad { color: #ff7a54; }
+.dim { color: rgba(255,255,255,.72); }
+.fill { flex: 1; min-block-size: 0; display: flex; flex-direction: column; justify-content: center; gap: 18px; }
+.keys { display: flex; gap: 16px; }
+button, input { flex: 1; min-block-size: 88px; padding: 0 22px; border-radius: 26px; border: 3px solid rgba(255,255,255,.34); background: #000; color: #fff; font: 500 30px "Los", system-ui, sans-serif; outline: 0; text-align: center; min-inline-size: 0; }
+input { flex: none; }
+button:focus, input:focus { border-color: #68f0a0; color: #68f0a0; box-shadow: 0 0 22px rgba(104,240,160,.42); }
+.dial { display: flex; justify-content: center; gap: 12px; border: 0; outline: 0; }
+.dial b { inline-size: 70px; block-size: 104px; display: grid; place-items: center; font-size: 60px; font-weight: 400; border-radius: 18px; border: 3px solid rgba(255,255,255,.3); font-variant-numeric: tabular-nums; }
+.dial b.at { border-color: #68f0a0; color: #68f0a0; box-shadow: 0 0 22px rgba(104,240,160,.42); }
+.you { color: rgba(255,255,255,.72); text-align: end; padding-inline-start: 60px; } .claude { padding-inline-end: 24px; }
+.cmd { border: 3px solid rgba(104,240,160,.6); border-radius: 20px; padding: 18px 22px; font: 26px/1.3 ui-monospace, monospace; }
+ol { list-style: none; padding: 0; display: grid; gap: 5px; font-size: 24px; align-content: center; }
+.list { padding-block: 26px 22px; gap: 10px; } .list button { min-block-size: 70px; }
+li { display: flex; justify-content: space-between; gap: 14px; } li b { font-weight: 600; color: #68f0a0; } li.bad b { color: #ff7a54; }
+</style>
+</head>
+<body>
+<main id="m"></main>
+<script>
+'use strict';
+const m = document.getElementById('m');
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const isHost = (h) => /^[a-z0-9-]{1,63}\.[a-z0-9-]{1,63}\.ts\.net$/.test(h || '');
+const b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
+
+// Its own small store. The key is made here and can't be read out, by this page or any other.
+const store = async (mode, f) => {
+  const db = await new Promise((ok, no) => { const o = indexedDB.open('claude-check', 1); o.onupgradeneeded = () => o.result.createObjectStore('k'); o.onsuccess = () => ok(o.result); o.onerror = () => no(o.error); });
+  try { return await new Promise((ok, no) => { const t = db.transaction('k', mode), r = f(t.objectStore('k')); t.oncomplete = () => ok(r?.result); t.onerror = () => no(t.error); }); } finally { db.close(); }
+};
+const get = (k) => store('readonly', (s) => s.get(k));
+const put = (k, v) => store('readwrite', (s) => s.put(v, k));
+
+let host = null, key = null, seq = 0, at = null, res = {};
+const keep = () => put('res', { at, res });
+
+// ---- talking to the Mac: every message is signed, numbered, and goes in turn
+let line = Promise.resolve();
+const send = (op, body = {}, as = key) => (line = line.catch(() => {}).then(async () => {
+  const s = seq = Math.max(Date.now(), seq + 1), b = JSON.stringify(body);
+  const g = as ? b64(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, as.priv, new TextEncoder().encode([host, s, op, b].join('\n')))) : '';
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 9000), t = performance.now();
+  try {
+    const r = await fetch(`https://${host}/`, { method: 'POST', body: JSON.stringify({ k: as?.id, s, op, b, g }), signal: stop.signal, credentials: 'omit', cache: 'no-store' });
+    const a = r.ok ? await r.json() : null;
+    return { status: r.status, ms: Math.round(performance.now() - t), ...a };
+  } finally { clearTimeout(timer); }
+}));
+
+// ---- screens
+let onKey = null;
+function show(html, keys = {}) {
+  onKey = null; m.innerHTML = html; if (!html.includes('<ol')) m.classList.remove('list');
+  for (const [id, f] of Object.entries(keys)) document.getElementById(id).addEventListener('click', f);
+  m.querySelector('[autofocus]')?.focus();
+}
+addEventListener('keydown', (e) => {
+  const list = [...m.querySelectorAll('button, input')], i = list.indexOf(document.activeElement), step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+  if (onKey?.(e.key, e.repeat)) { /* the code */ } else if (e.key === 'Enter' && e.repeat) { /* held on from the last screen */ } else if (step && list.length) (list[i + step] || (i < 0 ? list[0] : null))?.focus(); else return;
+  e.preventDefault(); e.stopPropagation();
+}, true);
+const head = (t, c = '') => `<h1 class="${c}">${t}</h1>`;
+const lost = (again) => show(`<div class="fill">${head("Can't reach your Mac", 'bad')}<p>Is the check still on there?</p></div><div class="keys"><button id="a" autofocus>Try again</button></div>`, { a: again });
+
+function address() {
+  show(`<div class="fill">${head('No address yet')}<p>Open this from the code on your Mac, or enter the address here.</p><input id="i" autocomplete="off" autocapitalize="none" placeholder="Address" autofocus></div><div class="keys"><button id="a">Go on</button></div>`, { a: () => {
+    const v = document.getElementById('i').value.trim().toLowerCase().replace(/^https:\/\//, '').replace(/[/\s]+.*$/, ''); if (isHost(v)) { host = v; reach(); } else document.getElementById('i').focus();
+  } });
+}
+async function reach() {
+  show(`<div class="fill">${head('Looking for your Mac')}</div>`);
+  try {
+    const r = await send('hello', {}, null), r2 = await send('hello', {}, null);
+    if (r.status !== 404) throw 0;             // it says nothing to strangers, and that is the answer
+    res.reach = 1; res.first = r.ms; res.ms = r2.ms; await put('host', host);
+  } catch { res.reach = 0; return lost(reach); }
+  code();
+}
+function code(wrong = false) {
+  const d = [0, 0, 0, 0, 0, 0]; let i = 0, busy = false;
+  show(`${head(wrong ? "That code didn't work" : 'Your Mac answered', wrong ? 'bad' : 'good')}<p>${wrong ? 'Check the code on your Mac.' : 'Pick the code it shows.'}</p><div class="fill"><div class="dial" id="d" tabindex="0" role="group" aria-label="Code" autofocus></div></div><p class="dim">Up and down change it. Right goes on. Pinch when done.</p>`);
+  const draw = () => { document.getElementById('d').innerHTML = d.map((n, k) => `<b class="${k === i ? 'at' : ''}">${n}</b>`).join(''); };
+  draw();
+  onKey = (k, again) => {
+    if (busy) return true;
+    if (k === 'ArrowUp') d[i] = (d[i] + 1) % 10; else if (k === 'ArrowDown') d[i] = (d[i] + 9) % 10;
+    else if (k === 'ArrowRight') i = Math.min(5, i + 1); else if (k === 'ArrowLeft') i = Math.max(0, i - 1);
+    else if (k === 'Enter') { if (again) return true; if (i < 5) i++; else { busy = true; pair(d.join('')); } }
+    else return false;
+    if (!busy) draw(); return true;
+  };
+}
+async function pair(c) {
+  show(`<div class="fill">${head('Connecting')}</div>`);
+  try {
+    const p = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify']);
+    const spki = await crypto.subtle.exportKey('spki', p.publicKey), pub = b64(spki);
+    const id = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(pub)))].slice(0, 8).map((x) => x.toString(16).padStart(2, '0')).join('');
+    const k = { id, priv: p.privateKey };
+    const r = await send('pair', { code: c, pub }, k);
+    if (!r.ok) return code(true);
+    await put('key', k); key = (await get('key'));       // from the store, so we know it kept it
+    res.locked = await crypto.subtle.exportKey('pkcs8', key.priv).then(() => 0, () => 1);
+    ready();
+  } catch (e) { if (e instanceof TypeError || e?.name === 'AbortError') return lost(() => code()); show(`<div class="fill">${head("Couldn't keep a key", 'bad')}<p>Read this to me: ${esc(e?.name || e)}</p></div>`); }
+}
+async function ready() {
+  show(`<div class="fill">${head('Timing it')}</div>`);
+  try {
+    const t = [], from = Date.now(); for (let i = 0; i < 6; i++) { const r = await send('ping'); if (!r.ok) return again(); t.push(r.ms); }
+    t.sort((a, b) => a - b); res.ms = t[3]; res.slow = t[5];
+    res.apart = localStorage.getItem('lundenos:log') == null ? 1 : 0;      // only whether it is there; it isn't read
+  } catch { return lost(ready); }
+  at = 'chat'; await keep();
+  show(`<div class="fill">${head('Connected', 'good')}<p>There and back in <b>${res.ms} ms</b></p><p class="dim">Next: a made-up chat. It isn't one of yours.</p></div><div class="keys"><button id="a" autofocus>Open it</button></div>`, { a: chat });
+}
+async function again() { key = null; await store('readwrite', (s) => s.delete('key')); at = null; reach(); }   // cancelled at the Mac or phone
+
+const rows = (c) => c.rows.slice(-2).map((r) => `<p class="${r.who === 'you' ? 'you' : 'claude'}">${esc(r.text.length > 150 ? `${r.text.slice(0, 149)}…` : r.text)}</p>`).join('');
+async function chat() {
+  let c; try { c = await send('chat'); } catch { return lost(chat); } if (!c.ok) return again();
+  res.read = 1;
+  show(`${head(esc(c.name))}<div class="fill">${rows(c)}</div><input id="i" autocomplete="off" placeholder="Reply" autofocus><div class="keys"><button id="a">Send</button></div>`, { a: async () => {
+    const text = document.getElementById('i').value.trim(); if (!text) return document.getElementById('i').focus();
+    let r; try { r = await send('say', { text }); } catch { return lost(chat); } if (!r.ok) return again();
+    res.reply = 1; await keep();
+    show(`${head('Your Mac got it', 'good')}<div class="fill">${rows(r)}</div><div class="keys"><button id="a" autofocus>Go on</button></div>`, { a: ask });
+  } });
+}
+async function ask() {
+  let c; try { c = await send('chat'); } catch { return lost(ask); } if (!c.ok) return again();
+  if (c.ask.state !== 'waiting') { try { c = await send('again'); } catch { return lost(ask); } if (!c.ok) return again(); }
+  const say = (allow) => async () => {
+    let r; try { r = await send('answer', { id: c.ask.id, allow }); } catch { return lost(ask); } if (!r.ok) return again();
+    res.answer = r.ask.state; at = 'own'; await keep(); own();
+  };
+  show(`${head('Claude wants to run')}<div class="fill"><p class="cmd">${esc(c.ask.cmd)}</p><p class="dim">Made up. Nothing will run.</p></div><div class="keys"><button id="a" autofocus>Allow</button><button id="b">Deny</button></div>`, { a: say(true), b: say(false) });
+}
+function own() {
+  show(`<div class="fill">${head(res.answer === 'allowed' ? 'Allowed' : 'Denied', 'good')}<p>Last one: open a page that lives on your Mac. When you see it, go <b>Back</b>.</p></div><div class="keys"><button id="a" autofocus>Open it</button></div>`, { a: async () => {
+    let r; try { r = await send('ticket'); } catch { return lost(own); } if (!r.ok) return again();
+    at = 'away'; await keep();
+    location.href = `https://${host}${r.path}`;
+    setTimeout(() => { if (!document.hidden && at === 'away') done(); }, 12000);   // it never opened
+  } });
+}
+async function done() {
+  at = 'done'; let o;
+  try { o = await send('opened'); if (!o.ok) return again(); } catch { return lost(done); }
+  res.own = o.opened?.page ? 1 : 0; res.ownKeys = o.opened?.keys ? 1 : 0; await keep();
+  const l = [['Reaches your Mac', res.reach], ['There and back', `${res.ms} ms`], ['Key kept, locked', res.locked], ['Read the chat', res.read], ['Replied', res.reply], ['Answered', res.answer], ['Mac page, and Back', res.own], ['Mac page keeps keys', res.ownKeys], ['Apart from LundenOS', res.apart]]
+    .map(([a, v]) => [a, typeof v === 'string' ? v : v ? 'Yes' : 'No']);
+  send('note', { lines: [...l, ['slowest', `${res.slow} ms`], ['first', `${res.first} ms`]].map((x) => x.join(': ')) }).catch(() => {});
+  m.classList.add('list');
+  show(`${head('Results')}<ol class="fill">${l.map(([a, v]) => `<li class="${v === 'No' ? 'bad' : ''}"><span>${a}</span><b>${esc(v)}</b></li>`).join('')}</ol><div class="keys"><button id="a" autofocus>Start over</button></div>`, { a: () => { res = { reach: res.reach, first: res.first, locked: res.locked }; ready(); } });
+}
+
+async function begin() {
+  const given = decodeURIComponent(location.hash.slice(1)).toLowerCase();
+  try { host = isHost(given) ? given : await get('host'); const was = await get('host'); if (was === host) { key = await get('key') || null; const s = await get('res'); if (s && key) { at = s.at; res = s.res; } } } catch { /* first visit, or no store: pairing will say so */ }
+  if (!isHost(host)) return address();
+  if (!key) return reach();
+  if (at === 'away' || at === 'done') done(); else if (at === 'own') own(); else ready();
+}
+addEventListener('pageshow', (e) => { if (e.persisted && at === 'away') done(); });
+begin();
+</script>
+</body>
+</html>
