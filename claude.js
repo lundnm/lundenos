@@ -62,7 +62,7 @@ export function reading(text) {
 let composing = false;                         // the system's text composer is open over the page (see apps.js: nothing says so)
 export const busy = () => composing;
 export const html = '<main class="cl" aria-label="Claude"><div data-sl-host hidden></div><p class="clock" id="cl-clock"></p><section id="cl"></section></main>';
-export const scripts = [{ shared: 'status-line', data: { key: 'lundenos' } }, { run() {
+export const scripts = [{ shared: 'status-line', data: { key: 'claude' } }, { run() {
   const win = this, doc = win.document, box = doc.getElementById('cl'), later = (f, ms) => win.setTimeout(f, ms), still = () => win.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const sl = doc.getElementById('status-line'), clock = doc.getElementById('cl-clock');
   const tick = () => { const s = win.statusLine.state(), h = `${esc(s.time.split(' ')[0])}${s.temp ? `<i class="${esc(s.state || '')}">${esc(s.temp)}</i>` : ''}`; if (clock.innerHTML !== h) clock.innerHTML = h; };

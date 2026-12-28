@@ -9,13 +9,13 @@
 //   ownClock        it measures time from the page's start (scope.js)
 //   busy(win)       true while it must not be dimmed
 //   rest            how long without input before it rests, in minutes
-//   merge           { name: join(before, theirs, ours) } for two copies that both moved on
+//   merge           { name: join(before, theirs, ours) } for two copies that both moved on; 'x:*' is every x:...
 //   joins           join at every save too, because the app saves from its own memory
 //   line(get)       one short line for Home; `ahead` puts it before the others'
 //   hello           what he is told the first time he opens it here
 //   own             its screens are LundenOS's own files, not made by tools/build.mjs from another app
 //   into            where on the lens its glyph grows to: centre x, y and size, as parts of the display
-import { get, getJson, hold, trySet } from './data.js';
+import { get, getJson, hold, keys, retry, trySet } from './data.js';
 
 const svg = (inner) => `<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
 
@@ -87,6 +87,25 @@ function joinFields(before, theirs, ours) {
 const joinSum = (before, theirs, ours) => String((Number(ours) || 0) + Math.max(0, (Number(theirs) || 0) - (Number(before) || 0)));
 const joinTop = (before, theirs, ours) => String(Math.max(Number(theirs) || 0, Number(ours) || 0));
 
+// A few characters that stand for this text: two copies that save the same words beside something use the same name.
+const mark = (s) => { let h = 5381; for (const c of s) h = (h * 33 + c.codePointAt(0)) >>> 0; return h.toString(36); };
+function joinDraft(before, theirs, ours) {
+  const [t, o] = [parse(theirs), parse(ours)]; if (!o?.v || !t?.v || t.v === o.v) return undefined;
+  return { apart: [`notes:draft:${mark(o.v)}`, ours] };
+}
+// A book or a note in Books, changed in two copies: each field from whoever changed it.
+function joinRecord(b, t, o) { const out = {}; for (const k of new Set([...Object.keys(t), ...Object.keys(o)])) { const v = o[k] !== b?.[k] ? o[k] : t[k]; if (v !== undefined) out[k] = v; } return out; }
+function joinBook(before, theirs, ours) {
+  const [b, t, o] = [before, theirs, ours].map(parse); if (!o) return undefined; if (!t) return null;   // deleted
+  const out = joinRecord(b, t, o); if (t.t !== b?.t) out.t = t.t; return JSON.stringify(out);
+}
+// Different words in both, or his new words for a note deleted meanwhile: a note of its own beside it.
+function joinNote(before, theirs, ours, k) {
+  const [b, t, o] = [before, theirs, ours].map(parse); if (!o) return undefined; if (o.x === b?.x && !t) return null;
+  if (t && (o.x === t.x || o.x === b?.x || t.x === b?.x)) return JSON.stringify(joinRecord(b, t, o));
+  return { apart: [`${k}-${mark(o.x)}`, JSON.stringify({ ...o, copy: 1 })] };
+}
+
 export const APPS = [
   {
     id: 'notes', slug: 'example-quick-notes', name: 'Notes', hue: '95,227,255', ready: true, rest: 3, into: [0.5, 0.375, 0.47],
@@ -97,18 +116,42 @@ export const APPS = [
       const doc = win.document, field = doc.getElementById('note-text');
       doc.getElementById('home-title').textContent = 'Notes';   // the separate app is "Quick Notes"
       watchComposer(win, field);
-      const keep = () => { const v = field.value.trim(); if (v) hold('notes:draft', JSON.stringify({ v, at: Date.now() })); else if (get('notes:draft') !== null) trySet('notes:draft', null); };
-      doc.addEventListener('input', keep);
+      // Each box of words has a name of its own, so two open copies never share one. Another copy, or a later start,
+      // that takes these words over takes the name too: once they are saved or changed there, this box follows.
+      const D = 'notes:draft', status = doc.getElementById('status');
+      let own = null;                           // { k, v }: where the words in the box are kept
+      const words = (k) => getJson(k)?.v || '', now = () => field.value.trim();
+      const saved = (d) => win.quickNotes.ordered().some((n) => n.text === d.v && n.at >= d.at);
+      const keep = () => {
+        const v = now();
+        if (own && words(own.k) !== own.v) own = null;                    // no longer the words this box had
+        if (!v) { if (own) trySet(own.k, null); own = null; return; }
+        if (own?.v === v) return;                                         // as first said: the time tells if a note is this one
+        own = { k: own?.k || `${D}:${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`, v }; hold(own.k, JSON.stringify({ v, at: Date.now() }));
+      };
+      const follow = () => {
+        if (!own || composer || now() !== own.v || words(own.k) === own.v) return;
+        const v = words(own.k); own = v ? { k: own.k, v } : null; field.value = v; field.classList.toggle('has-text', !!v);
+        if (!v && status.textContent === 'Not saved') status.textContent = '';
+      };
+      // Words still waiting, oldest first. With no room the first stays in the box and the others stay kept.
+      const next = () => {
+        retry(D);
+        for (const [k, d] of keys(D).map((k) => [k, getJson(k)]).filter(([, d]) => d?.v).sort((a, b) => a[1].at - b[1].at)) {
+          if (now()) return;
+          if (saved(d)) { trySet(k, null); continue; }
+          own = { k, v: d.v }; field.value = d.v; field.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      };
+      doc.addEventListener('change', follow, true);                       // before the app saves what is in the box
+      doc.addEventListener('input', () => { keep(); win.setTimeout(keep, 1000); });   // the app may save by itself after 0.9 s
       doc.addEventListener('change', keep);
-      const d = getJson('notes:draft');
-      if (!d?.v) return;
-      if (win.quickNotes.ordered().some((n) => n.text === d.v && n.at >= d.at)) { trySet('notes:draft', null); return; }
-      field.value = d.v;
-      field.dispatchEvent(new Event('change', { bubbles: true }));
+      win.addEventListener('storage', (e) => { if (e.key?.includes(':draft')) follow(); });
+      next();
     },
     leave(win) { const f = win.document.getElementById('note-text'); if (f?.value.trim()) f.dispatchEvent(new Event('change', { bubbles: true })); },
     busy(win) { return composer || !!win.document.getElementById('note-text')?.value || !!win.quickNotesFx?.state().composing; },
-    merge: { 'notes:notes': joinNotes },
+    merge: { 'notes:notes': joinNotes, 'notes:draft': joinDraft, 'notes:draft:*': joinDraft },
     line() {
       const pin = get('notes:pin'), list = pin && getJson('notes:notes');
       const n = Array.isArray(list) && list.find((x) => x && String(x.id ?? x.at) === pin);
@@ -129,7 +172,10 @@ export const APPS = [
     leave(win) { const f = win.document.getElementById('calc-dictate'); if (f?.value) f.dispatchEvent(new Event('change', { bubbles: true })); },
     busy: () => composer,
     glyph: svg('<rect x="10" y="5" width="28" height="38" rx="6"/><path d="M16.5 14h15"/><path d="M17 24.5h.01M24 24.5h.01M31 24.5h.01M17 34h.01M24 34h.01M31 34h.01" stroke-width="4"/>') },
-  { id: 'translate', slug: 'live-translate', name: 'Translate', hue: '255,138,92', glyph: svg('<path d="M6 27c9 0 18-6 24-18" stroke-width="4"/><path d="M13 40c10 0 19-6 25-16" stroke-width="4"/><path d="M38.5 11v0" stroke-width="5"/>') },
+  { id: 'books', slug: 'books', name: 'Books', hue: '255,132,176', ready: true, own: true, rest: 3, into: [0.5, 0.49, 0.78], guard: 500,
+    busy: () => !!window.__losApps?.books?.busy(), leave: () => window.__losApps?.books?.leave(),
+    merge: { 'books:b:*': joinBook, 'books:n:*': joinNote },
+    glyph: svg('<path d="M24 13.5C19 9 12 8 5 9.5v27c7-1.5 14-.5 19 4c5-4.5 12-5.5 19-4v-27c-7-1.5-14-.5-19 4z"/><path d="M24 13.5v27"/><path d="M30 10.4v13l3.7-3.4 3.7 3.4V8.8" stroke-width="2.8"/>') },
   { id: 'drinks', slug: 'drink-counter', name: 'Drinks', hue: '255,178,62', ready: true, rest: 3, into: [0.5, 0.5, 0.8], guard: 500, opening: true, ahead: true,
     hello: ['Starts fresh', 'Your earlier nights are still in the Drink Counter app.'],
     start(win) {
