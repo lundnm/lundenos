@@ -64,3 +64,5 @@
 .bk .gone h1, .bk .none h1 { font-size: calc(var(--p) * 44); font-weight: 400; line-height: 1.2; overflow-wrap: anywhere; } .bk .gone h1 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; } .bk .gone p, .bk .none p { margin-block-start: calc(var(--p) * 16); font-size: calc(var(--p) * 28); line-height: 1.4; color: rgba(255,255,255,0.84); }
 
 @media (prefers-reduced-motion: reduce) { .bk *, .bk section { animation: none !important; transition: none !important; } }
+/* The cursor: a white ring, only on what really has the focus, so what he sees is where a pinch goes. */
+.bk .btn:focus, .bk .btn:focus-within { outline: calc(var(--p) * 4) solid #fff; outline-offset: calc(var(--p) * 2); }

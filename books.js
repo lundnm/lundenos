@@ -123,13 +123,16 @@ export const scripts = [{ shared: 'status-line', data: { key: 'books' } }, { run
     box.className = o.cls || ''; box.innerHTML = inside; box.dataset.screen = name;
     if (!still() && !o.calm) { box.style.animation = 'none'; void box.offsetWidth; box.style.animation = ''; }
     for (const f of box.querySelectorAll('input')) wire(f);
-    art.show(!!o.art); light(o.lit === null ? null : box.querySelector(o.lit || '[data-act]'));
+    art.show(!!o.art); light(o.lit === null ? null : box.querySelector(o.lit || '[data-act]')); for (const ms of [80, 350, 900]) later(grab, ms);
   }
   const shell = (el) => el?.closest('.fld') || el;   // a field and its label are lit together
   function light(el) {
     shell(lit)?.classList.remove('lit'); lit = el; if (!el) { box.tabIndex = -1; box.focus({ preventScroll: true }); return; }
     shell(el).classList.add('lit'); if (doc.activeElement !== el) el.focus({ preventScroll: true });
   }
+  // On his glasses the focus can be dropped as Books opens, and then a pinch lands on nothing. So what is lit is also what has the focus:
+  // looked at shortly after each screen, and at every swipe and pinch.
+  const grab = () => { if (lit?.isConnected && !composing && doc.activeElement !== lit) lit.focus({ preventScroll: true }); };
   const step = (d, root = box) => { const l = [...root.querySelectorAll('[data-act]')], n = l[l.indexOf(lit) + d]; if (n) light(n); return !!n; };
   const btn = (act, words, cls = '') => `<button type="button" class="btn ${cls}" data-act="${act}">${words}</button>`;
   // The composer opens only on a text field, so the button that opens it is one: its label lies under it.
@@ -172,20 +175,22 @@ export const scripts = [{ shared: 'status-line', data: { key: 'books' } }, { run
   }
   win.addEventListener('focus', (e) => { if (e.target === window && composing) { composing = false; catchUp(); } });
 
+  // A pinch as a bare click that lands on nothing is a pinch on what is lit.
+  win.addEventListener('click', (e) => { if (performance.now() - pinched < 400 || performance.now() < guard || !lit?.isConnected || e.target.closest?.('[data-act]')) return; if (lit.tagName === 'INPUT') { grab(); lit.click(); } else act(lit); });
   let pinched = -1e4;
   const act = (el) => { if (performance.now() < guard || !el) return; byPinch = performance.now(); press?.(el.dataset.act, el); };
   win.addEventListener('keydown', (e) => {
     const k = e.key, now = performance.now();
     if (k === 'Enter') {
       if (e.repeat) { e.preventDefault(); return; } pinched = now;
-      if (lit?.tagName === 'INPUT') { if (now < guard) { e.preventDefault(); return; } composing = true; return; }   // the browser opens the composer
+      if (lit?.tagName === 'INPUT') { if (now < guard) { e.preventDefault(); return; } grab(); composing = true; return; }   // the browser opens the composer
       e.preventDefault(); if (now < guard) return;
       if (lit?.classList.contains('num') && wrist.able()) { grip.down(now, !!wrist.count && now - wrist.at < 250, wrist.hz); return; }
       act(lit); return;
     }
     if (!/^Arrow/.test(k)) return;
     composing = false; e.preventDefault(); if (grip.p) grip.swipe(now); if (e.repeat && !lit?.classList.contains('num') && !stream) return;
-    keysOf?.(k); catchUp();
+    keysOf?.(k); grab(); catchUp();
   });
   win.addEventListener('keyup', (e) => { if (e.key === 'Enter' && grip.p) { e.preventDefault(); grip.up(performance.now()); } });
   box.addEventListener('click', (e) => { if (performance.now() - pinched < 400) return; const el = e.target.closest?.('[data-act]'); if (!el) return; light(el); if (el.tagName !== 'INPUT') act(el); });   // a pinch can arrive as a bare click
