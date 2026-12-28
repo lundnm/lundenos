@@ -13,6 +13,7 @@ import { peek, waiting } from './link.js';
 import { battery as used, chosen, hello, home, reduced, ringTimes, starts } from './home.js';
 import { filmOf, loadPiece } from './piece.js';
 import { createRest } from './rest.js';
+import * as scores from './scores-feed.js';
 import { PLACES, warm } from './ring.js';
 
 const T0 = performance.now();
@@ -322,6 +323,7 @@ window.lundenos = Object.freeze({
   storage: () => ({ ...data.facts }),
   ring: () => (front?.kind === 'home' && ring ? { at: ring.at(), to: APPS[ring.target()].id, moving: ring.moving(), made: ring.made(), bytes: ring.bytes(), now: ring.seen } : null),
   calm: () => ({ stage: rest.stage(), centre: chosen(), ...(front?.kind === 'home' ? calm?.state() : null) }),
+  scores: () => ({ now: scores.now(), games: scores.games(), line: scores.turns(), asked: [...scores.asked], trouble: scores.trouble() }), scoresNow: scores.setNow,
   waiting, ringTimes, wrist: () => data.getJson('wrist'), wristNow: () => (front?.kind === 'home' ? homeBusy?.wrist() : null),
 });
 

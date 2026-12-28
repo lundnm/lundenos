@@ -7,6 +7,7 @@ import { get, getJson, trySet } from './data.js';
 import { createCalm } from './calm.js';
 import { ALONE, createPiece, loadPiece, PIECES, readyPiece } from './piece.js';
 import { createRing, PLACES, spread } from './ring.js';
+import * as scores from './scores-feed.js';
 import { Grip, NOBAND_MS, Wrist } from './twist.js';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -123,21 +124,46 @@ export function home(shell, from, arrive = null) {
         draw(hour(s.time));
         line();                                // a night may have ended
       }
-      let marked = '';
-      function line(fresh) {                   // the most urgent wins: Claude, then tonight's drinks, then his pinned note
+      // The scores of games he follows, while they are on: 6 s each, one soft change. A request of Claude's keeps the
+      // line; an answer takes its turn with them. "UNC 45, Duke 41 \u00b7 2nd 8:32", with letters for names that don't fit.
+      const TURN = 6000, bar = $('los-line'), sc = { on: false, at: '', drawn: '', html: '', timer: 0, awake: false, fading: false, keys: [], say: null };
+      function turns(all, w, words, kind, fresh) {
+        const keys = [...all.map((g) => g.k), ...(w.n ? ['claude'] : [])], had = sc.at;
+        if (fresh && w.n) sc.at = 'claude'; else if (!keys.includes(sc.at)) sc.at = keys[Math.max(0, sc.keys.indexOf(sc.at)) % keys.length];
+        sc.keys = keys; if (sc.at !== had || keys.length < 2) stopTurn();
+        if (keys.length > 1 && !sc.timer && sc.awake) sc.timer = win.setTimeout(() => { sc.timer = 0; sc.at = sc.keys[(sc.keys.indexOf(sc.at) + 1) % sc.keys.length]; line(); }, TURN);
+        sc.say = () => {
+          const g = all.find((x) => x.k === sc.at), put = (n, t = g.t) => `<span class="los-sc">${esc(n[0])} <b>${g.n[0]}</b>, ${esc(n[1])} <b>${g.n[1]}</b> \u00b7 ${esc(t)}</span>`, h = g ? put(g.names) : MARK[kind] + words, same = sc.drawn === sc.at;
+          sc.drawn = sc.at; if (same && sc.html === h) return; sc.html = h; const was = same ? [...bar.querySelectorAll('b')].map((b) => b.textContent) : []; bar.dir = 'ltr'; bar.innerHTML = h;
+          // Too long: letters for the names, then only "Delayed", then W for women.
+          for (const [n, t] of g ? [[g.letters, g.t], [g.letters, g.t.split(', ')[0]], [g.letters.map((x) => x.replace(' women', ' W')), g.t.split(', ')[0]]] : []) { if (bar.scrollWidth <= bar.clientWidth) break; bar.innerHTML = put(n, t); }
+          if (was.length && !reduced()) bar.querySelectorAll('b').forEach((b, i) => { if (was[i] !== b.textContent) b.classList.add('turned'); });   // a new score turns over, like a card on a scoreboard
+        };
+        if (sc.fading) return; const soft = sc.awake && !reduced() && bar.animate, come = () => { if (soft) bar.animate([{ opacity: 0, transform: 'translateY(20%)' }, { opacity: 1, transform: 'none' }], { duration: 260, easing: 'ease-out' }); };
+        if (!sc.on || sc.drawn === sc.at || !soft) { const first = !sc.on; sc.on = true; sc.say(); if (first) come(); return; }
+        sc.fading = true; const out = bar.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-20%)' }], { duration: 220, easing: 'ease-in', fill: 'forwards' });
+        out.onfinish = () => { if (!sc.fading) return; sc.fading = false; sc.say(); out.cancel(); come(); };
+      }
+      const stopTurn = () => { win.clearTimeout(sc.timer); sc.timer = 0; };
+      function endTurns() { if (!sc.on) return; stopTurn(); sc.on = sc.fading = false; sc.at = sc.drawn = sc.html = ''; sc.keys = []; bar.getAnimations?.().forEach((a) => a.cancel()); marked = null; }
+      let marked = '', lampSays = '';
+      function line(fresh) {                   // the most urgent wins: Claude, live scores (sharing with an answer of Claude's), tonight's drinks, his pinned note
         const w = waiting(), kind = !w.n ? '' : w.need ? 'needs' : 'replied', words = !w.n ? '' : w.n === 1 ? (w.need ? 'Claude needs you' : 'Claude replied') : `Claude${w.need ? ' needs you' : ''} · ${w.n} waiting`;
-        if (words !== marked) { marked = words; lampAt.innerHTML = kind ? MARK[kind] : ''; $('los-line').innerHTML = kind ? MARK[kind] + words : ''; $('los-line').dir = 'ltr'; if (fresh && kind) { $('los-line').firstChild.classList.add('swell'); $('los-line').animate?.([{ opacity: 0 }, { opacity: 1 }], 320); } }
+        if (words !== lampSays) { lampSays = words; lampAt.innerHTML = kind ? MARK[kind] : ''; }
+        const on = w.need ? [] : scores.turns(); if (on.length) { turns(on, w, words, kind, fresh); return; } endTurns();
+        if (words !== marked) { marked = words; $('los-line').innerHTML = kind ? MARK[kind] + words : ''; $('los-line').dir = 'ltr'; if (fresh && kind) { $('los-line').firstChild.classList.add('swell'); $('los-line').animate?.([{ opacity: 0 }, { opacity: 1 }], 320); } }
         if (words) return;
         const t = [...APPS].sort((a, b) => !!b.ahead - !!a.ahead).map((a) => a.ready && a.line?.()).find(Boolean) || '';
         text($('los-line'), t);
         // By its first real letter, as text usually reads: Hebrew and Arabic scripts start from the right.
         $('los-line').dir = /^[\u0590-\u08ff\ufb1d-\ufefc]/.test(t.replace(/^[^\p{L}]+/u, '')) ? 'rtl' : 'ltr';
       }
+      const watchGames = scores.watch(win, () => line()), goGames = () => { sc.awake = true; watchGames.go(); line(); }, hushGames = () => { sc.awake = false; stopTurn(); watchGames.hush(); };
+      win.addEventListener('pagehide', hushGames);
       tick(); line();
       new win.MutationObserver(tick).observe(sl, { childList: true, characterData: true, subtree: true, attributes: true });
       win.addEventListener('resize', () => { tick(); calm.measure(); });
-      win.addEventListener('storage', line);
-      win.addEventListener('los-data', line);
+      for (const t of ['storage', 'los-data']) win.addEventListener(t, () => { line(); if (sc.awake) watchGames.again(); });
 
       function choose(released) {
         const a = APPS[ring.target()];
@@ -179,7 +205,7 @@ export function home(shell, from, arrive = null) {
       let asked = false;                        // a pinch still waiting for that answer
       function rest() {                         // leaving Home, hidden, or the lens at rest
         if (wrist.watched()) mine.clean = (mine.clean || 0) + 1;
-        asked = false; clearTimeout(noBand); grip.cancel(); ring.press(false); keepTimes(); wrist.stop();
+        asked = false; clearTimeout(noBand); grip.cancel(); ring.press(false); keepTimes(); wrist.stop(); hushGames();
       }
       win.addEventListener('keydown', (e) => {
         if (e.key !== 'Enter') return;
@@ -209,7 +235,7 @@ export function home(shell, from, arrive = null) {
         if (doc.activeElement !== front) front.focus({ preventScroll: true });
       });
       doc.addEventListener('visibilitychange', () => {   // rest says this too
-        if (!doc.hidden) { tick(); wrist.start(); piece.play(); news.go(); return; }
+        if (!doc.hidden) { tick(); wrist.start(); piece.play(); news.go(); if (!calm.state || calm.state === 'active') goGames(); return; }
         rest(); piece.pause(); news.hush();
         if (document.hidden) calm.reset();      // really hidden: he comes back to Home as he uses it
       });
@@ -231,7 +257,7 @@ export function home(shell, from, arrive = null) {
         },
         idle() { rest(); calm.idle(); piece.play(); },
         dark(then) { if (calm.state === 'active') rest(); calm.dark(() => { piece.pause(); then(); }); },
-        wake() { calm.wake(); wrist.start(); piece.play(); if (!mine0 && piece.on) win.setTimeout(() => { if (calm.state === 'active') { piece.pause(); piece.use(null); calm.measure(); } }, 400); },
+        wake() { calm.wake(); wrist.start(); goGames(); piece.play(); if (!mine0 && piece.on) win.setTimeout(() => { if (calm.state === 'active') { piece.pause(); piece.use(null); calm.measure(); } }, 400); },
         // Opening Gallery on the piece that stands here: it grows into Gallery's own.
         grow: () => (mine0 && piece.on && get('gallery:last') === mine0 && !reduced() ? calm.open() : null),
         back: () => { calm.back(); piece.play(); },
@@ -246,7 +272,7 @@ export function home(shell, from, arrive = null) {
 
       front.focus({ preventScroll: true });
       shell.ring(ring, rest, Object.assign(() => grip.active(performance.now()), { wrist: () => wrist.state }));
-      if (!doc.hidden) { wrist.start(); news.go(); }
+      if (!doc.hidden) { wrist.start(); news.go(); goGames(); }
     } }],
   };
 }

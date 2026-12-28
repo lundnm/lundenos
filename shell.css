@@ -73,6 +73,11 @@ html, body { margin: 0; background: #000; }
   text-overflow: ellipsis;
 }
 
+/* a score there: a number that has just changed turns over, like a card on a scoreboard */
+.los-sc { font-variant-numeric: tabular-nums lining-nums; } .los-sc b { display: inline-block; font-weight: 600; color: #fff; }
+.los-sc .turned { animation: los-turned 900ms ease-out; } @keyframes los-turned { 0% { transform: perspective(160px) rotateX(-88deg); color: rgb(190,255,80); } 45% { transform: perspective(160px) rotateX(14deg); } 70% { transform: none; color: rgb(190,255,80); } }
+@media (prefers-reduced-motion: reduce) { .los-sc .turned { animation: none; } }
+
 /* ---------- the ring ----------
    Drawn by ring.js on a canvas; these are the front app's button and name. */
 .los-ring { position: absolute; inset-block-start: 0; inset-inline-start: calc(50% - var(--los-u) * 50); inline-size: calc(var(--los-u) * 100); block-size: calc(var(--los-u) * 100); pointer-events: none; }

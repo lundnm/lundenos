@@ -13,9 +13,9 @@ const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
 const EYE = { tilt: 0, D: 2.4, f: 500, size: 0.385, cy: 273, band: 0.9 };
 // Where the ring stands: alone, and with a piece inside (tipped a little more, and lower, so the piece shows).
 export const PLACES = { alone: { tilt: 10, cy: 273 }, piece: { tilt: 14, cy: 340 } };
-// Seven evenly spaced places hide the second behind the first at each side. The front is spread a little
-// and the back drawn together: one away stands at 60 degrees and two away at 120, as when there were six.
-export const spread = (th) => th + 0.2793 * Math.sin(th) - 0.0698 * Math.sin(2 * th);
+// Eight evenly spaced places hide the second behind the first at each side. The front is spread and the back
+// drawn together: one away stands at 60 degrees and two away at 120, as when there were six, three at 150.
+export const spread = (th) => th + 0.4469 * Math.sin(th) - 0.0767 * Math.sin(3 * th);
 let ct = 1, st = 0;
 function aim(at) { EYE.cy = at.cy; if (EYE.tilt !== at.tilt) { EYE.tilt = at.tilt; ct = Math.cos(at.tilt * RAD); st = Math.sin(at.tilt * RAD); } }
 const WIDE = 600, ABOVE = 83, HIGH = 230;                   // the part of the display it uses, from ABOVE its centre
@@ -125,7 +125,7 @@ function span(o) {                                          // how wide and high
 
 // ---- the angles kept: close together near each resting place, where it slows down
 const NEAR = [0, 2, -2, 5, -5, 9, -9, 15, -15, 22, -22, 30], FAR = [0, 6, -6, 15, -15, 30];
-const APPS = 7, ANGLES = [0, 1, 6, 2, 5, 3, 4].map((i) => spread((i * TAU) / APPS) / RAD).flatMap((s) => (s < 90 || s > 270 ? NEAR : FAR).map((d) => (s + d + 360) % 360));   // seven places
+const APPS = 8, ANGLES = [0, 1, 7, 2, 6, 3, 5, 4].map((i) => spread((i * TAU) / APPS) / RAD).flatMap((s) => (s < 90 || s > 270 ? NEAR : FAR).map((d) => (s + d + 360) % 360));   // eight places
 const LOOK = Array.from({ length: 720 }, (_, i) => {         // every half degree -> the kept angles, nearest first
   const far = (a) => { const d = Math.abs(a - i / 2); return Math.min(d, 360 - d); };
   return ANGLES.map((a, j) => [far(a), j]).sort((p, q) => p[0] - q[0]).slice(0, 12).map((p) => p[1]);
@@ -234,7 +234,7 @@ export function createRing(win, { far, near }, apps, o) {    // o: { start, at (
   }
 
   const order = apps.map((_, i) => ({ i, th: 0, c: 0 }));
-  const shows = (d) => { if (!aside || d.c > -0.7) return 1; const k = clamp((-0.7 - d.c) / 0.25); return 1 - k * k * (3 - 2 * k); };
+  const shows = (d) => { if (!aside || d.c > -0.87) return 1; const k = clamp((-0.87 - d.c) / 0.11); return 1 - k * k * (3 - 2 * k); };
   function clear() {
     if (wide) { for (const x of [F, ctx]) x.clearRect(0, 0, near.width, near.height); wide = open > 0; return; }
     const y = Math.floor((EYE.cy - ABOVE) * scale) - 1, h = Math.ceil((HIGH + 50) * scale) + 2;      // tipped further, the front icon reaches lower than the band

@@ -15,7 +15,7 @@
 //   hello           what he is told the first time he opens it here
 //   own             its screens are LundenOS's own files, not made by tools/build.mjs from another app
 //   into            where on the lens its glyph grows to: centre x, y and size, as parts of the display
-import { get, getJson, hold, keys, retry, trySet } from './data.js';
+import { facts, get, getJson, hold, keys, retry, trySet } from './data.js';
 
 const svg = (inner) => `<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
 
@@ -146,7 +146,9 @@ export const APPS = [
       doc.addEventListener('change', follow, true);                       // before the app saves what is in the box
       doc.addEventListener('input', () => { keep(); win.setTimeout(keep, 1000); });   // the app may save by itself after 0.9 s
       doc.addEventListener('change', keep);
-      win.addEventListener('storage', (e) => { if (e.key?.includes(':draft')) follow(); });
+      // On a very slow start the second copy answers after Notes has opened: words it kept go into the box then, not at the next start.
+      let late = !facts.mirror;
+      win.addEventListener('storage', (e) => { if (!e.key?.includes(':draft')) return; follow(); if (late && facts.mirror) late = false; if (late && !composer) next(); });
       next();
     },
     leave(win) { const f = win.document.getElementById('note-text'); if (f?.value.trim()) f.dispatchEvent(new Event('change', { bubbles: true })); },
@@ -194,6 +196,10 @@ export const APPS = [
       const n = d.reduce((s, x) => s + x.size, 0); return `${n} ${n === 1 ? 'drink' : 'drinks'} tonight`;
     },
     glyph: svg('<path d="M12 6l3.4 33a3.4 3.4 0 0 0 3.4 3h10.4a3.4 3.4 0 0 0 3.4-3L36 6"/><path d="M13.6 19c3.5-2.6 7-2.6 10.4 0s7 2.6 10.4 0"/>') },
+  // At the back of the ring, so nothing he is used to has moved. Its line under the ring is home.js's, from scores-feed.js.
+  { id: 'scores', slug: 'scores', name: 'Scores', hue: '190,255,80', ready: true, own: true, rest: 3, into: [0.5, 0.38, 0.72], guard: 500,
+    busy: () => !!window.__losApps?.scores?.busy(), leave: () => window.__losApps?.scores?.leave(),
+    glyph: svg('<rect x="4" y="9" width="18.4" height="30" rx="4"/><rect x="25.6" y="9" width="18.4" height="30" rx="4"/><path d="M9.4 19.4a3.9 3.9 0 0 1 7.7 .6c0 3.4-6.6 5.6-7.7 9.8h7.9" stroke-width="2.8"/><path d="M31.6 19.6l4-3.2v13.4" stroke-width="2.8"/>') },
   { id: 'gallery', slug: 'pixel-gallery', name: 'Gallery', hue: '196,130,255', ready: true, rest: 10, into: [0.5, 0.5, 0.8],
     // The one thing LundenOS adds: a pinch puts the piece showing in the ring, or takes it out, and goes Home.
     start(win, { pick }) {
