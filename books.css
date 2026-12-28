@@ -5,7 +5,7 @@
 .bk [hidden] { display: none !important; }
 .bk section { position: absolute; inset: 0; outline: none; animation: bk-in 220ms ease-out both; } @keyframes bk-in { from { opacity: 0; } }
 .bk canvas { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; pointer-events: none; opacity: 0; transition: opacity 220ms; } .bk canvas.on { opacity: 1; }
-.bk button, .bk textarea { font: inherit; color: inherit; background: none; border: 0; outline: none; text-align: start; appearance: none; }
+.bk button, .bk input { font: inherit; color: inherit; background: none; border: 0; outline: none; text-align: start; appearance: none; }
 .bk .clock { position: absolute; inset-inline: 0; inset-block-start: calc(var(--p) * 14); text-align: center; font-size: calc(var(--p) * 24); line-height: 1.2; color: rgb(208,210,216); font-variant-numeric: tabular-nums lining-nums; }
 .bk .clock i { font-style: normal; margin-inline-start: calc(var(--p) * 11); color: rgb(172,142,250); } .bk .clock i.muted { opacity: 0.6; }
 
@@ -35,7 +35,7 @@
 .bk .btn.lit.care { border-color: rgb(var(--care)); background: rgba(var(--care),0.3); box-shadow: 0 0 calc(var(--p) * 12) rgba(var(--care),0.5); }
 /* Over a bright room the light of a lit button or book adds up to white and would hide its word, so there is none right behind the letters. */
 .bk .btn.lit, .bk .row.lit { text-shadow: 0 0 calc(var(--p) * 4) #000, 0 0 calc(var(--p) * 4) #000, 0 0 calc(var(--p) * 4) #000, 0 0 calc(var(--p) * 4) #000, 0 0 calc(var(--p) * 4) #000, 0 0 calc(var(--p) * 8) #000; }
-.bk .fld { position: relative; } .bk .fld b { font-weight: inherit; } .bk .fld textarea { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; padding: 0; resize: none; overflow: hidden; border-radius: inherit; color: transparent; caret-color: transparent; } .bk .fld textarea::selection { background: none; }
+.bk .fld { position: relative; } .bk .fld b { font-weight: inherit; } .bk .fld input { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; padding: 0; overflow: hidden; border-radius: inherit; color: transparent; caret-color: transparent; } .bk .fld input::selection { background: none; }
 
 /* my books */
 .bk .lane { position: absolute; inset-inline: 0; inset-block: calc(var(--p) * 106) 0; overflow: hidden; }

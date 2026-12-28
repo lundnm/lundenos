@@ -122,7 +122,7 @@ export const scripts = [{ shared: 'status-line', data: { key: 'books' } }, { run
     screen = name; keysOf = o.keys || null; press = o.press || null; composing = false; guard = performance.now() - byPinch < 100 ? performance.now() + 450 : 0;
     box.className = o.cls || ''; box.innerHTML = inside; box.dataset.screen = name;
     if (!still() && !o.calm) { box.style.animation = 'none'; void box.offsetWidth; box.style.animation = ''; }
-    for (const f of box.querySelectorAll('textarea')) wire(f);
+    for (const f of box.querySelectorAll('input')) wire(f);
     art.show(!!o.art); light(o.lit === null ? null : box.querySelector(o.lit || '[data-act]'));
   }
   const shell = (el) => el?.closest('.fld') || el;   // a field and its label are lit together
@@ -133,7 +133,8 @@ export const scripts = [{ shared: 'status-line', data: { key: 'books' } }, { run
   const step = (d, root = box) => { const l = [...root.querySelectorAll('[data-act]')], n = l[l.indexOf(lit) + d]; if (n) light(n); return !!n; };
   const btn = (act, words, cls = '') => `<button type="button" class="btn ${cls}" data-act="${act}">${words}</button>`;
   // The composer opens only on a text field, so the button that opens it is one: its label lies under it.
-  const field = (act, words, cls = 'btn', say = words) => `<span class="fld ${cls}"><b>${words}</b><textarea rows="1" data-act="${act}" aria-label="${esc(say)}" autocomplete="off" spellcheck="false"></textarea></span>`;
+  // Never cancel anything the pinch does in it (not even a typed line break): on the glasses that kept the composer shut.
+  const field = (act, words, cls = 'btn', say = words) => `<span class="fld ${cls}"><b>${words}</b><input type="text" data-act="${act}" aria-label="${esc(say)}" autocomplete="off" spellcheck="false"></span>`;
   const where = (r) => `Chapter ${r.ch}, page ${r.pg}`, brief = (r) => `Ch. ${r.ch}, p. ${r.pg}`;
 
   // What to do with words from each field: begin() -> { put(v): save them now, end(v): say so }
@@ -165,7 +166,6 @@ export const scripts = [{ shared: 'status-line', data: { key: 'books' } }, { run
       if (!end) { t = later(() => got(true), 1200); return; }
       const x = s; s = null; last = v; lastAt = performance.now(); f.value = f._was; x.end(v); catchUp();
     };
-    f.addEventListener('beforeinput', (e) => { if (/insert(LineBreak|Paragraph)/.test(e.inputType) && performance.now() - pinched < 150) e.preventDefault(); });   // on a computer, the pinch itself would type a new line
     f.addEventListener('click', () => { composing = true; });
     f.addEventListener('focus', () => { if (composing && !s) { composing = false; catchUp(); } });
     f.addEventListener('change', () => got(true)); f.addEventListener('input', () => got(false));
@@ -178,7 +178,7 @@ export const scripts = [{ shared: 'status-line', data: { key: 'books' } }, { run
     const k = e.key, now = performance.now();
     if (k === 'Enter') {
       if (e.repeat) { e.preventDefault(); return; } pinched = now;
-      if (lit?.tagName === 'TEXTAREA') { if (now < guard) { e.preventDefault(); return; } composing = true; return; }   // the browser opens the composer
+      if (lit?.tagName === 'INPUT') { if (now < guard) { e.preventDefault(); return; } composing = true; return; }   // the browser opens the composer
       e.preventDefault(); if (now < guard) return;
       if (lit?.classList.contains('num') && wrist.able()) { grip.down(now, !!wrist.count && now - wrist.at < 250, wrist.hz); return; }
       act(lit); return;
@@ -188,7 +188,7 @@ export const scripts = [{ shared: 'status-line', data: { key: 'books' } }, { run
     keysOf?.(k); catchUp();
   });
   win.addEventListener('keyup', (e) => { if (e.key === 'Enter' && grip.p) { e.preventDefault(); grip.up(performance.now()); } });
-  box.addEventListener('click', (e) => { if (performance.now() - pinched < 400) return; const el = e.target.closest?.('[data-act]'); if (!el) return; light(el); if (el.tagName !== 'TEXTAREA') act(el); });   // a pinch can arrive as a bare click
+  box.addEventListener('click', (e) => { if (performance.now() - pinched < 400) return; const el = e.target.closest?.('[data-act]'); if (!el) return; light(el); if (el.tagName !== 'INPUT') act(el); });   // a pinch can arrive as a bare click
 
   // ---------------------------------------------------------------- where he is
   let from = 'note', held = false;             // what to light when a book opens; something changed while he was writing
@@ -229,7 +229,7 @@ export const scripts = [{ shared: 'status-line', data: { key: 'books' } }, { run
         for (let j = a; j < z; j++) {
           const it = items[j], h = o.body(it); let e = els.get(it.k); want.add(it.k);
           if (!e) { e = doc.createElement('div'); e.dataset.k = it.k; els.set(it.k, e); lane.append(e); fresh.push(e); }
-          if (e._h !== h) { e._h = h; e.innerHTML = h; for (const f of e.querySelectorAll('textarea')) wire(f); }
+          if (e._h !== h) { e._h = h; e.innerHTML = h; for (const f of e.querySelectorAll('input')) wire(f); }
           e.className = `it ${j === at ? 'on' : ''}`;
         }
         for (const [k, e] of els) if (!want.has(k)) { e.remove(); els.delete(k); }
@@ -259,7 +259,7 @@ export const scripts = [{ shared: 'status-line', data: { key: 'books' } }, { run
     }
     draw('books', '<div class="head"><span class="t">My books</span></div><div class="lane" id="bk-lane"></div>', { lit: null, press(a) { if (a !== 'pick') return; const id = stream.item.k; change(id, { at: Date.now() }); readBooks(); to('book', id); from = 'note'; },
       keys(k) { if (/Up|Down/.test(k)) stream.put(undefined, stream.at + (k === 'ArrowDown' ? 1 : -1)); else rows('+'); } });
-    stream = flow($('bk-lane'), { above: 2, body: (b) => (b.k === '+' ? `<span class="fld row new"><i>${PLUS}</i><b>New book</b><textarea rows="1" data-act="title" aria-label="New book: say or write the title" autocomplete="off" spellcheck="false"></textarea></span>` : `<button type="button" class="row ${b.done ? 'done' : ''}" data-act="pick"><i style="--n:${thick(b.pg)}"></i><b dir="auto">${esc(b.t)}</b><span>${line(b)}</span></button>`) });
+    stream = flow($('bk-lane'), { above: 2, body: (b) => (b.k === '+' ? `<span class="fld row new"><i>${PLUS}</i><b>New book</b><input type="text" data-act="title" aria-label="New book: say or write the title" autocomplete="off" spellcheck="false"></span>` : `<button type="button" class="row ${b.done ? 'done' : ''}" data-act="pick"><i style="--n:${thick(b.pg)}"></i><b dir="auto">${esc(b.t)}</b><span>${line(b)}</span></button>`) });
     rows(shelf.find((b) => !over(b))?.id || '+');
   }
   function rows(on = stream.item?.k) { const a = [...shelf.filter((b) => !b.done), { k: '+' }, ...shelf.filter((b) => b.done)].map((b) => ({ k: b.id, ...b })); stream.put(a, Math.max(0, a.findIndex((x) => x.k === on))); }
@@ -347,7 +347,7 @@ export const scripts = [{ shared: 'status-line', data: { key: 'books' } }, { run
     const n = notes.get(open); if (!n) { shut(); return; }
     const f = $('bk-foot'), four = before.has(open); f.hidden = false; f.className = `foot ${four ? 'four' : ''}`; armed = false;
     f.innerHTML = `${field('edit', 'Change', 'btn go', 'Change these words')}${btn('flip', n.q ? 'To note' : 'To quote', 'go')}${four ? btn('undo', 'Undo', 'go') : ''}${btn('del', 'Delete')}`;
-    const t = f.querySelector('textarea'); t._was = n.x; t.value = n.x; wire(t); box.classList.add('open'); light(f.querySelector(`[data-act="${on}"]`));
+    const t = f.querySelector('input'); t.value = n.x; t._was = t.value; wire(t); box.classList.add('open'); light(f.querySelector(`[data-act="${on}"]`));
   }
   function shut() { open = null; armed = false; $('bk-foot').hidden = true; box.classList.remove('open'); list(); }
   function disarm() { if (!armed) return; armed = false; const e = box.querySelector('[data-act="del"]'); if (e) { e.textContent = 'Delete'; e.classList.remove('care'); } }
@@ -388,7 +388,7 @@ export const scripts = [{ shared: 'status-line', data: { key: 'books' } }, { run
         bin.set(id, v); readBooks(); undo(id);
       },
     });
-    const t = box.querySelector('textarea'); t._was = b.t; t.value = b.t;
+    const t = box.querySelector('input'); t.value = b.t; t._was = t.value;
   }
   function undo(id) {
     draw('gone', `<div class="gone"><div><h1>Deleted</h1><p dir="auto">${esc(bin.get(id).t)}<br>${many(id)}</p></div></div><div class="foot">${btn('undo', 'Undo', 'go')}</div>`, { cls: 'mid', press() { const v = bin.get(id); bin.delete(id); seenBooks.set(id, v); change(id, v); readBooks(); go(); } });
