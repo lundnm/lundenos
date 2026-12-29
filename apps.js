@@ -8,6 +8,7 @@
 //   keep            names whose value goes to the second copy even when the browser is full
 //   ownClock        it measures time from the page's start (scope.js)
 //   busy(win)       true while it must not be dimmed
+//   holds(win)      true if, left alone, it must rest where it is instead of going Home
 //   rest            how long without input before it rests, in minutes
 //   merge           { name: join(before, theirs, ours) } for two copies that both moved on; 'x:*' is every x:...
 //   joins           join at every save too, because the app saves from its own memory
@@ -175,7 +176,7 @@ export const APPS = [
     busy: () => composer,
     glyph: svg('<rect x="10" y="5" width="28" height="38" rx="6"/><path d="M16.5 14h15"/><path d="M17 24.5h.01M24 24.5h.01M31 24.5h.01M17 34h.01M24 34h.01M31 34h.01" stroke-width="4"/>') },
   { id: 'books', slug: 'books', name: 'Books', hue: '255,132,176', ready: true, own: true, rest: 3, into: [0.5, 0.49, 0.78], guard: 500,
-    busy: () => !!window.__losApps?.books?.busy(), leave: () => window.__losApps?.books?.leave(),
+    busy: () => !!window.__losApps?.books?.busy(), leave: () => window.__losApps?.books?.leave(), holds: () => !!window.__losApps?.books?.holds(),
     merge: { 'books:b:*': joinBook, 'books:n:*': joinNote },
     glyph: svg('<path d="M24 13.5C19 9 12 8 5 9.5v27c7-1.5 14-.5 19 4c5-4.5 12-5.5 19-4v-27c-7-1.5-14-.5-19 4z"/><path d="M24 13.5v27"/><path d="M30 10.4v13l3.7-3.4 3.7 3.4V8.8" stroke-width="2.8"/>') },
   { id: 'drinks', slug: 'drink-counter', name: 'Drinks', hue: '255,178,62', ready: true, rest: 3, into: [0.5, 0.5, 0.8], guard: 500, opening: true, ahead: true,

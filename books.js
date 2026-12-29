@@ -83,9 +83,10 @@ function change(id, more) {
 }
 const seenBooks = new Map();
 
-let composing = false, turning = () => false, leaving = () => {};
+let composing = false, turning = () => false, leaving = () => {}, unsaved = () => false;
 export const busy = () => composing || turning();
 export const leave = () => leaving();
+export const holds = () => unsaved();             // words there was no room for: they stay in front of him
 export const html = '<main class="bk" aria-label="Books"><div data-sl-host hidden></div><canvas id="bk-art" aria-hidden="true"></canvas><p class="clock" id="bk-clock"></p><section id="bk"></section></main>';
 export const scripts = [{ shared: 'status-line', data: { key: 'books' } }, { run() {
   const win = this, doc = win.document, $ = (id) => doc.getElementById(id), box = $('bk'), later = (f, ms) => win.setTimeout(f, ms), still = () => win.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -220,7 +221,7 @@ export const scripts = [{ shared: 'status-line', data: { key: 'books' } }, { run
   win.addEventListener('blur', (e) => { if (e.target === window) grip.cancel(); });
   win.addEventListener('pagehide', () => { wrist.stop(); art.stop(); for (const id of [...bin.keys()]) purge(id); });
   win.addEventListener('resize', () => { art.paint(); stream?.put(); });
-  leaving = () => { keep(); again(); };
+  leaving = () => { keep(); again(); }; unsaved = () => screen === 'lost';
 
   // ---------------------------------------------------------------- a list that moves under him: the lit one opens, the others wait
   // o: above (how many stand over the lit one), body(item), after(el, item)

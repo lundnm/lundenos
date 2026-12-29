@@ -5,15 +5,21 @@
 // still under black, which on this display is nothing at all. The first swipe,
 // pinch or Back brings it back untouched; that swipe or pinch does nothing else.
 //
+// Left alone inside an app, it goes Home first, by the same way as Back, and
+// rests from there: the ring for a moment, his art, then the clock. An app that
+// holds something he would lose by leaving (o.holds) rests where it is instead.
+//
 // On Home it goes quiet in two steps (calm.js): a minute of his gallery art, then
 // the clock. The clock is Home's own, shrunk and dimmed; the cover goes on once it
 // has arrived, in the same place, so nothing is left running under it.
 //
 // Watching costs one sleeping timer. At rest there is one clock tick a minute.
 const ART = 60000;                             // how long the art plays
+const PASS = 1500;                             // how long Home stands before its art, when an app was left alone
 const LATE = 30000;                            // a timer this late means the page itself was stopped: he has just come back
 
-// o: { limit() ms, busy(), pause(), resume(), log(kind, more), time(), beat(), calm(), lamp(), minute() }
+// o: { limit() ms, busy(), holds(), home(), pause(), resume(), log(kind, more), time(), beat(), calm(), lamp(), minute() }
+// home(): go Home from an app, where the limit is a minute.
 // lamp(): the small light beside the clock, if something waits for him. minute(): look again; true if that changed.
 // calm(): Home's { ready(), idle(), dark(then), wake() } while Home is in front, else null
 export function createRest(o) {
@@ -22,9 +28,10 @@ export function createRest(o) {
   let since = 0;                               // resting since, or 0
   let calm = null, asking = false, stage = 0; // Home on its way to rest; is its art ready?; the timer that ends the art
   let el = null, watching = 0, due = 0, ticking = 0;
+  let homing = false;                          // left alone in an app, and on the way Home
   let eaten = null;                            // the press that woke it, until it ends
 
-  const used = () => { last = Date.now(); };
+  const used = () => { last = Date.now(); homing = false; };
   const idle = () => { const d = Date.now() - last; if (d < 0) used(); return Math.max(0, d); };
 
   function wait(ms) { clearTimeout(watching); due = Date.now() + ms; watching = setTimeout(check, ms); }
@@ -35,7 +42,14 @@ export function createRest(o) {
     if (idle() < o.limit()) watch();
     else if (o.busy()) wait(15000);            // a note under way, a run, a conversation: look again later
     else if (o.calm()) quiet(o.calm());
-    else rest();
+    else if (homing || o.holds()) rest();      // it couldn't get Home, or mustn't: the clock, here
+    else goHome();
+  }
+
+  // Home's own minute counts as nearly over, so its art comes next. If Home isn't there by then, check() rests here.
+  function goHome() {
+    homing = true; last = Date.now() - ART + PASS; o.log('home'); o.home();
+    clearTimeout(watching); due = Date.now() + 3000; watching = setTimeout(() => { if (homing && !since && !o.calm()) rest(); else watch(); }, 3000);
   }
 
   // Home: idle, then dark.
@@ -44,7 +58,7 @@ export function createRest(o) {
     asking = true; const art = await c.ready(); asking = false;
     if (since || document.hidden || o.calm() !== c) return;
     if (idle() < o.limit() || o.busy()) { watch(); return; }        // he did something meanwhile
-    since = Date.now(); calm = c;
+    homing = false; since = Date.now(); calm = c;
     const left = o.limit() + ART - idle();
     const dark = () => { stage = 0; o.log('rest'); c.dark(() => { if (calm === c) cover(true); }); };
     if (!art || left <= 0) { dark(); return; }
@@ -52,7 +66,7 @@ export function createRest(o) {
     const at = Date.now() + left;
     stage = setTimeout(() => { if (Date.now() - at > LATE) wake(); else dark(); }, left);
   }
-  function rest() { since = Date.now(); cover(false); o.log('rest'); }
+  function rest() { homing = false; since = Date.now(); cover(false); o.log('rest'); }
   function cover(now) {                        // now: Home's clock is already there
     o.pause();
     html.classList.add('los-resting');

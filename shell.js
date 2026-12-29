@@ -20,6 +20,7 @@ const T0 = performance.now();
 let front = null;                              // { kind: 'home'|'app'|'hello'|'starts', id, run, app }
 let depth = 0;                                 // Back steps between here and Home
 let ring = null, homeOver = null, homeBusy = null;   // Home's ring; what ends its wrist sensor; is he turning it
+let strayed = false;                           // rest is taking him Home, so the Back it makes isn't his
 let calm = null;                               // Home's way to idle and dark (home.js, calm.js)
 let arriving = null, ringScale = 0;            // the piece he just picked or took away in Gallery; the display's scale
 const parked = new Map();                      // apps he left in the middle of something (a Laser run), paused
@@ -43,6 +44,8 @@ const busy = () => opening || (front?.kind === 'home' && homeBusy?.()) || !front
 const rest = createRest({
   limit: () => (front?.kind === 'home' ? 1 : front?.app?.rest || 3) * MINUTE,
   busy,
+  holds: () => !!front?.app?.holds?.(front.run.window),
+  home: () => { strayed = true; setTimeout(() => { strayed = false; }, 2000); history.go(-Math.max(1, depth)); },
   pause: () => front.run.pause(),
   resume: () => front?.run.resume(),
   lamp: () => (waiting().n ? MARK[waiting().need ? 'needs' : 'replied'] : ''), minute: peek,
@@ -245,7 +248,7 @@ function grow(a, spot) {
 
 let settle = null;                             // waiting for a step we asked for ourselves
 addEventListener('popstate', (e) => {
-  rest.wake();                                 // Back wakes it, and still goes back
+  if (strayed) strayed = false; else rest.wake();   // Back wakes it, and still goes back
   if (settle) { settle(); return; }
   const s = e.state?.los ? e.state : null;
   const was = front?.id;
