@@ -18,7 +18,7 @@ const ART = 60000;                             // how long the art plays
 const PASS = 1500;                             // how long Home stands before its art, when an app was left alone
 const LATE = 30000;                            // a timer this late means the page itself was stopped: he has just come back
 
-// o: { limit() ms, busy(), holds(), home(), pause(), resume(), log(kind, more), time(), beat(), calm(), lamp(), minute() }
+// o: { limit() ms, busy(), holds(), home(), pause(), resume(), log(kind, more), time(), beat(), calm(), lamp(), minute(), woke() }
 // home(): go Home from an app, where the limit is a minute.
 // lamp(): the small light beside the clock, if something waits for him. minute(): look again; true if that changed.
 // calm(): Home's { ready(), idle(), dark(then), wake() } while Home is in front, else null
@@ -101,7 +101,7 @@ export function createRest(o) {
     if (c) { gone?.remove(); c.wake(); }
     else { gone.classList.remove('on'); gone.classList.add('off'); setTimeout(() => gone.remove(), 180); }
     watch();
-    o.log('wake', { rest: ms });
+    o.log('wake', { rest: ms }); o.woke?.();
     return true;
   }
 

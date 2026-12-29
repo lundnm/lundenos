@@ -187,3 +187,9 @@ html, body { margin: 0; background: #000; }
 .los-resting .los-lamp.swell .cl-m { animation-play-state: running !important; }
 @keyframes los-swell { 0% { transform: scale(0.2); opacity: 0; } 45% { transform: scale(1.7); opacity: 1; } 100% { transform: scale(1); } }
 @media (prefers-reduced-motion: reduce) { .swell .cl-m, .cl-m.swell { animation: none; } }
+
+/* ---------- good morning (morning.js) ---------- */
+.los-dawn { position: relative; inline-size: 100%; block-size: var(--los-h); overflow: hidden; background: #000; }
+.los-dawn canvas { position: absolute; inset-block-start: 0; inset-inline-start: calc(50% - var(--los-u) * 50); inline-size: calc(var(--los-u) * 100); block-size: calc(var(--los-u) * 100); }
+.los-told { position: absolute; inline-size: 1px; block-size: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
+.los-from-dawn .los-home { animation-duration: 900ms; }

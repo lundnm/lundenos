@@ -25,6 +25,7 @@ let calm = null;                               // Home's way to idle and dark (h
 let arriving = null, ringScale = 0;            // the piece he just picked or took away in Gallery; the display's scale
 const parked = new Map();                      // apps he left in the middle of something (a Laser run), paused
 let shown = 0, pressIn = -1;                   // which showing the press that is down began in (a number: it must not keep an old app in memory)
+let dawning = false, lastDawn = null;          // the morning is about to play; its last picture
 let opening = false;                           // a glyph is growing: nothing else may start
 
 // ------------------------------------------------------------------ the quiet record
@@ -40,7 +41,7 @@ function log(e, more) {
 
 // ------------------------------------------------------------------ rest (made first, so it meets every press first)
 const MINUTE = 60000;
-const busy = () => opening || (front?.kind === 'home' && homeBusy?.()) || !front || !!front.app?.busy?.(front.run.window);
+const busy = () => opening || dawning || (front?.kind === 'home' && homeBusy?.()) || !front || !!front.app?.busy?.(front.run.window);
 const rest = createRest({
   limit: () => (front?.kind === 'home' ? 1 : front?.app?.rest || 3) * MINUTE,
   busy,
@@ -49,6 +50,7 @@ const rest = createRest({
   pause: () => front.run.pause(),
   resume: () => front?.run.resume(),
   lamp: () => (waiting().n ? MARK[waiting().need ? 'needs' : 'replied'] : ''), minute: peek,
+  woke: () => setTimeout(greet, 0),
   log, beat: data.seen, calm: () => (front?.kind === 'home' ? calm : null),
   time() {
     const fixed = /^\d{1,2}:\d{2}$/.exec(new URLSearchParams(location.search).get('statusClock') || data.get('status-clock') || '');
@@ -142,10 +144,35 @@ function show(kind, bundle, a = null, fresh = false, pinched = fresh) {
   rest.watch();
 }
 
+// ------------------------------------------------------------------ good morning (morning.js)
+// The first time LundenOS is on his display each day, from 4 am: as it starts, or as the display comes back. The day is
+// written down once he has seen some of it, so a start cut short plays again, once. 'off' turns it off. On glasses
+// that have never run LundenOS before there is no day before this one, so it waits for tomorrow.
+const today = () => { const d = new Date(Date.now() - 4 * 3600e3); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].join('-'); };
+function firstToday() {
+  const was = data.get('morning'), day = today(); if (was === 'off' || was === day) return false;
+  if (!was && !(data.getJson('log') || []).length) { data.trySet('morning', day); return false; }
+  return true;
+}
+async function dawn() {                        // Home is one Back behind it; the caller has cleared the way to there
+  const day = today(); if (!data.trySet('morning', data.get('morning') === `${day}~` ? day : `${day}~`)) { showHome(); return; }   // if it can't be remembered, it would play every time
+  dawning = true;
+  try {
+    const m = await Promise.race([import('./morning.js'), new Promise((_, no) => setTimeout(no, 4000))]);
+    depth = 1; history.pushState(state('morning', 1), ''); data.trySet('front', ''); log('morning');
+    show('morning', m.morning({ still: () => reduced() || low(), seen: () => data.trySet('morning', day), hold: (c) => { lastDawn = c; }, done: () => history.back() }));
+  } catch { if (front?.kind !== 'morning') showHome(); } finally { dawning = false; }
+}
+async function greet() {                       // the display has come back to him
+  if (!front || document.hidden || busy() || front.kind === 'morning' || front.app?.holds?.(front.run.window) || !firstToday()) return;
+  if (depth) { dawning = true; await new Promise((ok) => { settle = ok; setTimeout(ok, 700); history.go(-depth); }); settle = null; dawning = false; }
+  depth = 0; dawn();
+}
 function showHome(from) {
   depth = 0;
   data.trySet('front', '');
   const came = arriving; arriving = null;
+  document.documentElement.classList.toggle('los-from-dawn', from === 'morning');
   show('home', home({ open: openApp, starts: openStarts, used: rest.used, low, calm: (c) => { calm = c; }, ring: (r, over, busy) => { ring = r; homeOver = over; homeBusy = busy; } }, from, came));
   keepFilm();
 }
@@ -184,13 +211,13 @@ async function pick(id, now) {                 // now(): the frame Gallery is sh
 // The chosen film is kept for offline, even if it was first fetched before the offline copy was running.
 function keepFilm() { const id = chosen(); navigator.serviceWorker?.ready.then((r) => r.active?.postMessage({ keep: id && filmOf(id) })).catch(() => {}); }
 // His piece, grown to Gallery's size, stays until Gallery shows its own.
-function holdStill(canvas) {
+function holdStill(canvas, ms = 180) {
   const c = document.createElement('canvas'); c.width = canvas.width; c.height = canvas.height; c.getContext('2d').drawImage(canvas, 0, 0);
   c.className = 'los-hold'; c.setAttribute('aria-hidden', 'true'); document.documentElement.append(c);
   const t0 = performance.now(), look = () => {
     const root = document.querySelector('#app[data-app="pixel-gallery"]');
     if (root && performance.now() - t0 < 2500 && !/"loadMs":\d/.test(root.dataset.timing || '"loadMs":0')) { setTimeout(look, 30); return; }
-    c.animate([{ opacity: 1 }, { opacity: 0 }], 180).onfinish = () => c.remove(); setTimeout(() => c.remove(), 400);
+    c.animate([{ opacity: 1 }, { opacity: 0 }], ms).onfinish = () => c.remove(); setTimeout(() => c.remove(), ms + 220);
   };
   setTimeout(look, 60);
 }
@@ -252,7 +279,10 @@ addEventListener('popstate', (e) => {
   if (settle) { settle(); return; }
   const s = e.state?.los ? e.state : null;
   const was = front?.id;
-  if (!s?.id) { showHome(was); return; }
+  if (!s?.id) {
+    const sun = was === 'morning' && lastDawn; lastDawn = null; if (sun) holdStill(sun, 900);
+    showHome(was); return;
+  }
   depth = s.d;
   if (s.id === 'starts') { show('starts', starts()); return; }
   if (front?.id === s.id) { if (front.kind === 'app') front.run.popstate(s.s); return; }
@@ -297,7 +327,7 @@ document.addEventListener('visibilitychange', () => {
     hiddenAt = Date.now();
     try { front?.app?.leave?.(front.run.window); } catch (e) { reportError(e); }
     log('hide');
-  } else { log('back', { away: hiddenAt ? Date.now() - hiddenAt : 0 }); }
+  } else { log('back', { away: hiddenAt ? Date.now() - hiddenAt : 0 }); setTimeout(greet, 0); }
 });
 addEventListener('pagehide', () => { try { front?.app?.leave?.(front.run.window); } catch (e) { reportError(e); } data.seen(); });
 
@@ -340,8 +370,10 @@ window.lundenos = Object.freeze({
     await new Promise((ok) => { settle = ok; setTimeout(ok, 500); history.go(1 - kept.d); });
     settle = null;
   }
-  const a = app(kept ? kept.id : data.get('front'));
-  if (!kept || !kept.id) history.replaceState(state(null, 0), '');
+  const first = firstToday();
+  if (first && kept?.id) { await new Promise((ok) => { settle = ok; setTimeout(ok, 500); history.back(); }); settle = null; }
+  const a = first ? null : app(kept ? kept.id : data.get('front'));
+  if (first || !kept || !kept.id) history.replaceState(state(null, 0), '');
   if (a) {
     try {
       await bring(a.id);
@@ -349,7 +381,8 @@ window.lundenos = Object.freeze({
       if (kept) history.replaceState(state(a.id, 1), ''); else history.pushState(state(a.id, 1), '');
       showApp(a);
     } catch { if (kept) history.back(); else showHome(a.id); }
-  } else if (kept?.id) history.back();         // it was on a small screen of ours: go Home
+  } else if (first) await dawn();
+  else if (kept?.id) history.back();         // it was on a small screen of ours: go Home
   else showHome();
   const ready = Math.round(performance.now());
 
