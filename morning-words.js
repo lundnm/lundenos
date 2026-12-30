@@ -39,9 +39,9 @@ export const QUOTES = [
   ['This above all: to thine own self be true.', S],
   ['The soul is dyed by the thoughts.', M],
 ];
-// What is next here. Kept by hand: update it with every release. [what, more, gone after this date]
+// What is next here. Kept by hand: update it with every release. [what, more, 'calendar': until it is connected, or a date it goes on]
 export const NEXT = [
-  ['Your calendar', 'Google Calendar, on this screen'],
+  ['Your calendar', 'Ready to connect on your Mac', 'calendar'],
   ['After the new year', 'Scan: codes on your fridge and shelf'],
 ];
 export const said = (t) => { const d = new Date(t - 4 * 36e5); return QUOTES[(((Math.round(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5) - 20816) % QUOTES.length) + QUOTES.length) % QUOTES.length]; };

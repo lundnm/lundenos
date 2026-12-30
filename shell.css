@@ -190,6 +190,7 @@ html, body { margin: 0; background: #000; }
 
 /* ---------- good morning (morning.js) ---------- */
 .los-dawn { position: relative; inline-size: 100%; block-size: var(--los-h); overflow: hidden; background: #000; }
+.los-dawn:focus { outline: none; }
 .los-dawn canvas { position: absolute; inset-block-start: 0; inset-inline-start: calc(50% - var(--los-u) * 50); inline-size: calc(var(--los-u) * 100); block-size: calc(var(--los-u) * 100); }
 .los-told { position: absolute; inline-size: 1px; block-size: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
 .los-from-dawn .los-home { animation-duration: 900ms; }

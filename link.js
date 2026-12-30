@@ -66,10 +66,17 @@ function take(a) {
   count = a.n ? { n: a.n, need: !!a.need, fresh: a.t !== last && (a.n > was.n || (a.need && !was.need)) } : NONE; if (a.t) last = a.t; return true;
 }
 function miss() { misses++; notBefore = Date.now() + (misses < 2 ? 4000 : SLOW); if (misses >= 2) { count = NONE; version = ''; } }
+// His calendar's link (tools/calendar): the Mac holds it until these glasses have it, then forgets it.
+export const isCalendar = (u) => /^https:\/\/script\.google\.com\/(?:a\/macros\/[\w.-]+|macros)\/s\/[\w-]{20,}\/exec$/.test(u || '');
+let fetching = false;
+async function collect(a) {
+  if (!a?.cal || fetching) return; fetching = true;
+  try { const c = await send('cal'); if (!isCalendar(c.url)) return; if (get('cal:url') !== c.url && !trySet('cal:url', c.url)) return; await send('cal', { got: c.v }); dispatchEvent(new Event('los-calendar')); } catch { /* the next look tries again */ } finally { fetching = false; }
+}
 // One look, no waiting: at rest, on the clock's own tick. True if it changed.
 export async function peek() {
   if (!get('claude:on')) return false; await ready; if (!me || cut || Date.now() < notBefore) return false;
-  const was = count; try { const a = await send('home', { v: version }, { weak: true }); if (a.cut || a.off) { count = NONE; version = ''; if (a.off) notBefore = Date.now() + SLOW; return was !== count; } return take(a); } catch { miss(); return was !== count; }
+  const was = count; try { const a = await send('home', { v: version }, { weak: true }); if (a.cut || a.off) { count = NONE; version = ''; if (a.off) notBefore = Date.now() + SLOW; return was !== count; } collect(a); return take(a); } catch { miss(); return was !== count; }
 }
 // While Home is in front: hears of a change as it happens. win: Home's own timers, which stop with it.
 export function watch(win, changed) {
@@ -80,7 +87,7 @@ export function watch(win, changed) {
     const mine = stop = new AbortController(), was = count; let next = QUICK / 4;
     try {
       const a = await send('home', { v: version, wait: HOLD }, { weak: true, signal: mine.signal });
-      if (a.cut) { count = NONE; next = 0; } else if (a.off) { version = ''; notBefore = Date.now() + SLOW; } else take(a);
+      if (a.cut) { count = NONE; next = 0; } else if (a.off) { version = ''; notBefore = Date.now() + SLOW; } else { collect(a); take(a); }
     } catch { if (mine.signal.aborted) return; miss(); } finally { if (stop === mine) stop = null; }
     if (dead || mine.signal.aborted) return;
     if (count !== was) changed(count, was);

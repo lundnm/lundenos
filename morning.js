@@ -7,6 +7,7 @@
 import { shape, pointAt, hue } from './arc.js';
 import { get, getJson } from './data.js';
 import { said, NEXT } from './morning-words.js';
+import { isCalendar } from './link.js';
 
 const TAU = Math.PI * 2, clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x)), mix = (a, b, k) => a + (b - a) * k;
 const ease = (k) => { k = clamp(k); return k * k * k * (k * (k * 6 - 15) + 10); }, out = (k) => 1 - (1 - clamp(k)) ** 3, span = (t, a, b) => clamp((t - a) / (b - a));
@@ -14,8 +15,8 @@ const rgba = (c, a) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${clamp(a).toFi
 const VIOLET = [138, 112, 255], ROSE = [255, 104, 150], EMBER = [255, 122, 72], GOLD = [255, 194, 104], CREAM = [255, 240, 214], WHITE = [255, 255, 255], SKY = [150, 214, 255], PINK = [255, 158, 176], LILAC = [182, 160, 255];
 const rnd = (n) => { const x = Math.sin(n * 127.1 + 11.7) * 43758.5453; return x - Math.floor(x); };
 const page = (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h });
-const HELLO = 4.2, QUOTE = 7.8, BEND = 12.2, BENT = 13.9;   // seconds into the sunrise
-const LONG = { day: 4.4, games: 5, news: 6.5, next: 4.2 }, LAST = 0.5;
+const HELLO = 4.2, QUOTE = 11.4, BEND = 20.2, BENT = 21.9;   // seconds into the sunrise
+const LONG = { day: 8.8, plan: 10, games: 10, news: 13, next: 8.4 }, LAST = 0.5;
 
 // ------------------------------------------------------------------ the picture
 // Soft light drawn once, then only laid down: a glowing spot for each cloud and for each streak on the water.
@@ -86,7 +87,7 @@ function words(x, t, d) {
   text(x, d.by, 300, 562, 400, 24, GOLD, 0.85 * off * ease(span(t, q0 + n * step, q0 + n * step + 0.8)), 'center');
 }
 const CARDS = {
-  day: { title: 'Your day', col: GOLD }, games: { title: 'Games today', col: SKY }, news: { title: 'In the news', col: PINK }, next: { title: 'Next for LundenOS', col: LILAC },
+  day: { title: 'Your day', col: GOLD }, plan: { title: 'Your calendar', col: [176, 226, 150] }, games: { title: 'Games today', col: SKY }, news: { title: 'In the news', col: PINK }, next: { title: 'Next for LundenOS', col: LILAC },
 };
 // k: seconds it has been there. end: 0, or how far it has gone (0 to 1).
 function card(x, id, d, k, end) {
@@ -97,8 +98,14 @@ function card(x, id, d, k, end) {
     const p = out(span(k, 0.3 + i * step, 1 + i * step)), a = p * o, at = y + 16 * (1 - p);
     if (id === 'news') { const L = row.lines; x.fillStyle = rgba(col, a); x.beginPath(); x.arc(69, at - 9, 4.5, 0, TAU); x.fill(); L.forEach((s, j) => text(x, s, 92, at + j * 35, 400, 28, WHITE, a)); y += L.length * 35 + 24; return; }
     if (id === 'next') { text(x, row[0], 62, at + 6, 400, 38, WHITE, a); text(x, row[1], 62, at + 46, 400, 26, CREAM, 0.75 * a); y += 118; return; }
-    text(x, row[0], 62, at, 400, 30, col, a); text(x, clip(x, row[1], 366, 32), 178, at, 400, 32, WHITE, a); if (row[2]) text(x, clip(x, row[2], 366, 24), 178, at + 33, 400, 24, CREAM, 0.72 * a); y += row[2] ? 84 : 58;
+    text(x, row[0], 62, at, 400, id === 'plan' ? 25 : 30, col, a); text(x, clip(x, row[1], 366, 32), 178, at, 400, 32, WHITE, a); if (row[2]) text(x, clip(x, row[2], 366, 24), 178, at + 33, 400, 24, CREAM, 0.72 * a); y += row[2] ? 84 : 58;
   });
+}
+
+// Which page this is. The bar fills until it moves on by itself.
+function pages(x, ids, id, k, a) {
+  const n = ids.length, w = 34, gap = 15, all = (n - 1) * gap + w; let px = 300 - all / 2; const { col } = CARDS[id], bar = (l, c) => { x.fillStyle = c; x.beginPath(); x.roundRect(px, 581, l, 6, 3); x.fill(); };
+  for (const i of ids) { if (i === id) { bar(w, rgba(CREAM, 0.28 * a)); bar(Math.max(6, w * clamp(k)), rgba(col, a)); px += w + 9; } else { bar(6, rgba(CREAM, 0.45 * a)); px += gap; } }
 }
 
 // ------------------------------------------------------------------ what it tells him
@@ -143,6 +150,24 @@ async function news(now) {
   try { const from = get('morning:from'), r = await fetch(from && /^\/(?!\/)[\w./-]*$/.test(from) ? location.origin + from : 'https://rss.nytimes.com/services/xml/rss/nyt/HomePage.xml', { signal: stop.signal, credentials: 'omit', referrerPolicy: 'no-referrer' }); return r.ok ? headlines(await r.text(), now) : []; } finally { clearTimeout(t); }
 }
 
+// His calendar, through his own script (tools/calendar). Today: what isn't over yet. An empty day says what comes next.
+const ap = (t) => { const d = new Date(t); return `${clock(t).replace(':00', '')} ${d.getHours() < 12 ? 'AM' : 'PM'}`; }, iso = (t) => { const d = new Date(t); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`; };
+export function plans(j, now) {
+  if (j?.v !== 1 || !Array.isArray(j.events)) throw new Error('unread'); const d = iso(now), ends = new Date(now); ends.setHours(24, 0, 0, 0);
+  const all = j.events.filter((e) => e && Number.isFinite(e.s) && Number.isFinite(e.e)).map((e) => ({ t: clean(e.t, 80) || 'Busy', l: clean(e.l, 60).split(',')[0], s: e.s, e: e.e, from: /^\d{4}-\d\d-\d\d$/.test(e.from) ? e.from : '', to: String(e.to || '') }));
+  const today = all.filter((e) => (e.from ? e.from <= d && e.to > d : e.e > now && e.s < ends)).sort((a, b) => !!b.from - !!a.from || a.s - b.s);
+  const long = (e) => { const m = Math.round((e.e - e.s) / 6e4), h = Math.floor(m / 60), r = m % 60; return !m ? '' : m < 60 ? `${m} minutes` : `${h}${r === 30 ? '.5' : ''} hour${h === 1 && r !== 30 ? '' : 's'}${r && r !== 30 ? ` ${r} min` : ''}`; };
+  const row = (e) => [e.from ? 'All day' : e.s <= now ? 'Now' : ap(e.s), e.t, e.from ? e.l : [e.s <= now ? `until ${ap(e.e)}` : long(e), e.l].filter(Boolean).join(', ')];
+  if (today.length) { const rows = today.slice(0, today.length > 4 ? 3 : 4).map(row); if (today.length > 4) rows.push(['', `And ${today.length - 3} more`, '']); return rows; }
+  const n = all.filter((e) => (e.from ? e.from > d : e.s >= +ends)).sort((a, b) => a.s - b.s)[0], rows = [['Today', 'Nothing planned', '']];
+  if (n) { const at = n.from ? new Date(`${n.from}T12:00`) : new Date(n.s); rows.push(['Next', n.t, at.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' }) + (n.from ? '' : `, ${ap(n.s)}`)]); } return rows;
+}
+async function calendar(now) {
+  const demo = get('status-demo') && getJson('morning:plan'); if (demo) return plans(demo, now); const url = get('cal:url'); if (!isCalendar(url)) return [];
+  const stop = new AbortController(), t = setTimeout(() => stop.abort(), 20000);
+  try { const r = await fetch(url, { signal: stop.signal, credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' }); return plans(await r.json(), now); } catch { return [['', 'Not reachable', 'Your calendar didn\u2019t answer']]; } finally { clearTimeout(t); }
+}
+
 // The day's weather, from where his temperature already comes. Rounded to about a kilometre, as there.
 const SKIES = [[0, 'clear'], [2, 'some clouds'], [3, 'cloudy'], [48, 'fog'], [57, 'drizzle'], [67, 'rain'], [77, 'snow'], [82, 'showers'], [86, 'snow'], [99, 'thunderstorms']], sky2 = (c) => SKIES.find(([n]) => c <= n)?.[1] || '';
 export function weather(j, temp) {
@@ -164,15 +189,15 @@ const pinned = () => { const id = get('notes:pin'), n = id && getJson('notes:not
 // shell: { done(), seen(), hold(canvas): the last picture, still(): no big motion }
 export function morning(shell) {
   return {
-    html: '<main class="los-dawn" aria-label="Good morning"><canvas id="los-dawn" width="600" height="600" aria-hidden="true"></canvas><p class="los-told" id="los-told" role="status"></p><div data-sl-host hidden></div></main>',
+    html: '<main class="los-dawn" tabindex="-1" aria-label="Good morning"><canvas id="los-dawn" width="600" height="600" aria-hidden="true"></canvas><p class="los-told" id="los-told" role="status"></p><div data-sl-host hidden></div></main>',
     scripts: [{ shared: 'status-line', data: { key: 'lundenos' } }, { run() {
       const win = this, doc = win.document, c = doc.getElementById('los-dawn'), x = c.getContext('2d'), wall = Date.now(), at = new Date(wall), S = sky(), few0 = shell.still();
       const temp = () => { const s = win.statusLine?.state?.(); return s?.temp || ''; }, h24 = () => { const m = /^(\d+):(\d+) (AM|PM)$/.exec(win.statusLine?.state?.().time || ''); return m ? (m[1] % 12) + (m[3] === 'PM' ? 12 : 0) + m[2] / 60 : at.getHours() + at.getMinutes() / 60; }, hour = h24();
-      const q = said(wall), d = { hello: hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening', date: at.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }), quote: even(x, q[0], 480, 33), by: q[1], day: [], games: [], news: [], next: NEXT.filter((n) => !n[2] || wall < Date.parse(n[2])).slice(0, 2) };
+      const q = said(wall), d = { hello: hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening', date: at.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }), quote: even(x, q[0], 480, 33), by: q[1], day: [], plan: [], games: [], news: [], next: NEXT.filter((n) => !n[2] || (n[2] === 'calendar' ? !get('cal:url') : wall < Date.parse(n[2]))).slice(0, 2) };
       if (d.quote.length > 2) d.quote = even(x, q[0], 500, 28);
       const dpr = Math.min(devicePixelRatio || 1, 1.5); let box = 600; const fit = () => { box = c.getBoundingClientRect().width || 600; c.width = c.height = Math.round(box * dpr); }; fit(); win.addEventListener('resize', () => { fit(); dirty = true; });
-      const ORDER = ['day', 'games', 'news', 'next'], tell = (s) => { doc.getElementById('los-told').textContent = s; };
-      outside(win, temp).then((r) => { d.day = [...r, ...pinned()]; }, () => { d.day = pinned(); }); games(wall).then((r) => { d.games = r; }, () => {}); news(wall).then((r) => { let n = 0; d.news = r.map((h) => ({ ...h, lines: wrap(x, h.t, 440, 28) })).filter((h) => (n + h.lines.length <= 8 ? (n += h.lines.length) : 0)); }, () => {});
+      const ORDER = ['day', 'plan', 'games', 'news', 'next'], tell = (s) => { doc.getElementById('los-told').textContent = s; };
+      outside(win, temp).then((r) => { d.day = [...r, ...pinned()]; }, () => { d.day = pinned(); }); calendar(wall).then((r) => { d.plan = r; }, () => {}); games(wall).then((r) => { d.games = r; }, () => {}); news(wall).then((r) => { let n = 0; d.news = r.map((h) => ({ ...h, lines: wrap(x, h.t, 440, 28) })).filter((h) => (n + h.lines.length <= 8 ? (n += h.lines.length) : 0)); }, () => {});
 
       // t: the sunrise's own time. Then cards, one after another: which, for how long, and how far the one before has gone.
       let t = few0 ? 6.8 : 0, last = 0, on = null, k = 0, end = 0, over = false, marked = false, dirty = true, few = few0, slow = 0, drawn = 0; const shown = [];
@@ -190,23 +215,25 @@ export function morning(shell) {
       function step(now) {
         if (over) return; win.requestAnimationFrame(step); const gap = now - last; if (gap < 30) return; last = now; const dt = Math.min(gap, 100) / 1000;
         if (t < BENT) {
-          if (few0) { t = t < BEND ? t + dt * 0.75 : BENT; } else t += dt; if (t > HELLO + 1) mark(); dirty = true;
+          if (few0) { t = t < BEND ? t + dt : BENT; } else t += dt; if (t > HELLO + 1) mark(); dirty = true;
           if (gap > 60 && gap < 400 && ++slow > 12) few = true;   // these glasses can't keep up: fewer beams and clouds
           if (t >= BENT) { t = BENT; const n = following(); if (!n) { finish(); return; } put(n); }
         } else if (on) {
-          const long = LONG[on]; k += dt; if (k < 2.4) dirty = true; if (k > long - LAST) { end = span(k, long - LAST, long); dirty = true; }
+          const long = LONG[on], was = k; k += dt; if (k < 2.6 || Math.floor(k * 6) !== Math.floor(was * 6)) dirty = true; if (k > long - LAST) { end = span(k, long - LAST, long); dirty = true; }
           if (k >= long) { const n = following(); if (n) put(n); else { finish(); return; } }
         }
         if (!dirty) return; dirty = false; drawn++; const m = c.width / 600; x.setTransform(m, 0, 0, m, 0, 0);
-        scene(x, few0 && t < BEND ? 6.8 : t, hour, S, few); if (t < BENT) words(x, t, d); else if (on) card(x, on, d, few0 ? 9 : k, end);
+        scene(x, few0 && t < BEND ? 6.8 : t, hour, S, few); if (t < BENT) words(x, t, d); else if (on) { card(x, on, d, few0 ? 9 : k, end); pages(x, ORDER.filter((id) => d[id].length), on, k / LONG[on], shown.length > 1 || k > 0.6 ? 1 - (following() ? 0 : end) : k / 0.6); }
       }
       win.addEventListener('keydown', (e) => {
         const by = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]; if (!by && e.key !== 'Enter') return; e.preventDefault(); e.stopImmediatePropagation(); if (e.repeat || performance.now() - born < 700) return;
         if (by) go(by); else finish(true);
       }, true);
       win.addEventListener('click', (e) => { e.preventDefault(); if (e.detail && performance.now() - born >= 700) finish(true); });
+      // The browser on the glasses may take the focus away after a new screen: take it back, or swipes go astray.
+      const main = doc.querySelector('.los-dawn'), grab = () => { if (!over && doc.activeElement !== main) main.focus({ preventScroll: true }); }; grab(); for (const ms of [80, 350, 900]) win.setTimeout(grab, ms);
       const born = performance.now(); tell(`${d.hello}, Lunden. ${q[0]} ${q[1]}`);
-      win.losDawn = { state: () => ({ t, on, k, over, few, drawn, day: d.day, games: d.games, news: d.news.map((n) => n.t), quote: q, hello: d.hello }), jump: (n) => { t = n; }, go };
+      win.losDawn = { state: () => ({ t, on, k, over, few, drawn, day: d.day, plan: d.plan, games: d.games, news: d.news.map((n) => n.t), quote: q, hello: d.hello }), jump: (n) => { t = n; }, go };
       const start = () => win.requestAnimationFrame((n) => { last = n; step(n + 40); }); Promise.race([Promise.all([document.fonts.load('400 30px Los'), document.fonts.load('300 30px Los')]), new Promise((ok) => setTimeout(ok, 1200))]).then(start, start);
     } }],
   };

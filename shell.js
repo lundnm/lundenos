@@ -148,7 +148,8 @@ function show(kind, bundle, a = null, fresh = false, pinched = fresh) {
 // The first time LundenOS is on his display each day, from 4 am: as it starts, or as the display comes back. The day is
 // written down once he has seen some of it, so a start cut short plays again, once. 'off' turns it off. On glasses
 // that have never run LundenOS before there is no day before this one, so it waits for tomorrow.
-const today = () => { const d = new Date(Date.now() - 4 * 3600e3); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].join('-'); };
+const today = () => { const d = new Date(Date.now() - 4 * 3600e3); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].join('-') + '.2'; };   // .2: the slower one; a new number plays it once more after an update
+addEventListener('los-calendar', () => { if (data.get('morning') === 'off') return; data.trySet('morning', ''); if (!rest.resting()) greet(); });   // his calendar has arrived: show him
 function firstToday() {
   const was = data.get('morning'), day = today(); if (was === 'off' || was === day) return false;
   if (!was && !(data.getJson('log') || []).length) { data.trySet('morning', day); return false; }
@@ -160,7 +161,7 @@ async function dawn() {                        // Home is one Back behind it; th
   try {
     const m = await Promise.race([import('./morning.js'), new Promise((_, no) => setTimeout(no, 4000))]);
     depth = 1; history.pushState(state('morning', 1), ''); data.trySet('front', ''); log('morning');
-    show('morning', m.morning({ still: () => reduced() || low(), seen: () => data.trySet('morning', day), hold: (c) => { lastDawn = c; }, done: () => history.back() }));
+    show('morning', m.morning({ still: () => reduced() || low(), seen: () => data.trySet('morning', day), hold: (c) => { lastDawn = c; }, done: () => { rest.used(); history.back(); } }));
   } catch { if (front?.kind !== 'morning') showHome(); } finally { dawning = false; }
 }
 async function greet() {                       // the display has come back to him
